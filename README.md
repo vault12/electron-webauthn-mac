@@ -205,7 +205,11 @@ Apps using the `com.apple.developer.associated-domains` entitlement require a **
 
 * [`createCredential(options)`](#create-credential)
 * [`getCredential(options)`](#get-credential)
+* [`cancel()`](#cancel)
 * [`managePasswords()`](#manage-passwords)
+* [Errors](#errors)
+* [PRF outputs](#prf-outputs)
+* [Changes in 2.0.0](#changes-in-200)
 
 <a name="create-credential"></a>
 
@@ -225,7 +229,9 @@ Creates a new passkey credential using Touch ID, iCloud Keychain, or an external
 | `userVerification` | string | | `'required'`, `'preferred'` (default), or `'discouraged'` |
 | `attestation` | string | | `'none'` (default), `'indirect'`, `'direct'`, or `'enterprise'` |
 | `largeBlobRequired` | boolean | | Require largeBlob support (macOS 14.0+, platform keys only) |
-| `prf` | object | | PRF extension request (macOS 15.0+, platform keys only) |
+| `prf` | object | | PRF extension request: `{ checkForSupport: true }` or `{ eval: { first: "base64", second?: "base64" } }` (platform keys: macOS 15.0+, security keys: macOS 26.4+) |
+| `residentKey` | string | | Whether a security key stores the credential on itself: `'discouraged'`, `'preferred'` or `'required'` (default: the system's choice; security keys only) |
+| `preferImmediatelyAvailableCredentials` | boolean | | Ask the system to prefer credentials that are available at once (default: `true`) |
 
 **Returns:** `Promise<RegistrationCredential>`
 
@@ -239,8 +245,8 @@ Creates a new passkey credential using Touch ID, iCloud Keychain, or an external
   attachment?: string,            // "platform" or "crossPlatform" (macOS 13.5+)
   largeBlobSupported?: boolean,   // Whether largeBlob is supported (macOS 14.0+)
   prfEnabled?: boolean,           // Whether PRF extension is supported (macOS 15.0+)
-  prfFirst?: string,              // Base64-encoded first PRF output (if requested)
-  prfSecond?: string              // Base64-encoded second PRF output (if requested)
+  prfFirst?: Uint8Array,          // First PRF output, 32 bytes (if requested)
+  prfSecond?: Uint8Array          // Second PRF output, 32 bytes (if requested)
 }
 ```
 
@@ -251,9 +257,14 @@ Creates a new passkey credential using Touch ID, iCloud Keychain, or an external
   credentialID: string,           // Base64-encoded credential ID
   attestationObject: string,      // Base64-encoded CBOR attestation
   clientDataJSON: string,         // Base64-encoded client data
-  transports?: string[]           // ["usb", "nfc", "ble", "internal", "hybrid"] (macOS 14.5+)
+  transports?: string[],          // ["usb", "nfc", "ble", "internal", "hybrid"] (macOS 14.5+)
+  prfEnabled?: boolean,           // Whether the key supports the PRF extension (macOS 26.4+)
+  prfFirst?: Uint8Array,          // First PRF output, 32 bytes (if the key gave one)
+  prfSecond?: Uint8Array          // Second PRF output, 32 bytes (if the key gave one)
 }
 ```
+
+A security key can support PRF and still give no output at registration. Then `prfEnabled` is `true` and `prfFirst` is absent: ask for the output with `getCredential`.
 
 ---
 
@@ -271,7 +282,8 @@ Authenticates a user using an existing passkey.
 | `allowCredentials` | object[] | | Specific credentials to allow (if not set, discovers available) |
 | `userVerification` | string | | `'required'`, `'preferred'` (default), or `'discouraged'` |
 | `largeBlobOperation` | object | | `{ read: true }` or `{ write: "base64data" }` (macOS 14.0+, platform keys only) |
-| `prf` | object | | `{ eval: { first: "base64", second?: "base64" } }` (macOS 15.0+, platform keys only) |
+| `prf` | object | | `{ eval: { first: "base64", second?: "base64" } }` (platform keys: macOS 15.0+, security keys: macOS 26.4+) |
+| `preferImmediatelyAvailableCredentials` | boolean | | Ask the system to prefer credentials that are available at once (default: `true`) |
 
 **Returns:** `Promise<AssertionCredential>`
 
@@ -287,8 +299,8 @@ Authenticates a user using an existing passkey.
   attachment?: string,            // "platform" or "crossPlatform" (macOS 13.5+)
   largeBlobResult?: object,       // { type: 'read', data } or { type: 'write', success } (macOS 14.0+)
   prfEnabled?: boolean,           // Whether PRF extension was used (macOS 15.0+)
-  prfFirst?: string,              // Base64-encoded first PRF output
-  prfSecond?: string              // Base64-encoded second PRF output
+  prfFirst?: Uint8Array,          // First PRF output, 32 bytes
+  prfSecond?: Uint8Array          // Second PRF output, 32 bytes
 }
 ```
 
@@ -296,14 +308,31 @@ Authenticates a user using an existing passkey.
 ```javascript
 {
   type: "securityKey",
-  userID: string,                 // Base64-encoded user handle
+  userID?: string,                // Base64-encoded user handle
   credentialID: string,           // Base64-encoded credential ID
   authenticatorData: string,      // Base64-encoded authenticator data
   clientDataJSON: string,         // Base64-encoded client data
   signature: string,              // Base64-encoded signature
-  appID?: boolean                 // Whether legacy FIDO U2F appID was used (macOS 14.5+)
+  appID?: boolean,                // Whether legacy FIDO U2F appID was used (macOS 14.5+)
+  prfEnabled?: boolean,           // Whether PRF extension was used (macOS 26.4+)
+  prfFirst?: Uint8Array,          // First PRF output, 32 bytes
+  prfSecond?: Uint8Array          // Second PRF output, 32 bytes
 }
 ```
+
+`userID` is absent when the authenticator returns no user handle. A security key returns none for a credential it does not store on itself (one made with `residentKey: 'discouraged'`).
+
+---
+
+<a name="cancel"></a>
+
+### `cancel()`
+
+Cancels the request in flight, if there is one. The system's window closes, and the promise of that request rejects with the code `'canceled'`.
+
+**Parameters:** None
+
+**Returns:** `void`
 
 ---
 
@@ -316,6 +345,75 @@ Opens the macOS system password manager (_Settings → Passwords_).
 **Parameters:** None
 
 **Returns:** `void`
+
+---
+
+<a name="errors"></a>
+
+### Errors
+
+`createCredential` and `getCredential` reject with an `Error` that has three more properties:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `code` | string | What the failure is told by, see below |
+| `domain` | string | The system's error domain, e.g. `com.apple.AuthenticationServices.AuthorizationError` |
+| `nativeCode` | number | The system's error code in that domain, e.g. `1001` |
+
+| `code` | Meaning |
+|--------|---------|
+| `'canceled'` | The user closed the system's window, or `cancel()` was called |
+| `'matchedExcludedCredential'` | The authenticator already holds one of `excludeCredentials` (macOS 15.0+) |
+| `'notInteractive'` | The request needed a window and could show none |
+| `'failed'`, `'invalidResponse'`, `'notHandled'` | The system's other failures |
+| `'deviceNotConfiguredForPasskeyCreation'` | The Mac cannot make a passkey as it is set up (macOS 26.0+) |
+| `'invalidOptions'` | A required option is missing |
+| `'unknown'` | Anything else: look at `domain` and `nativeCode` |
+
+```javascript
+try {
+  await webauthn.getCredential({ rpId: 'example.com' });
+} catch (error) {
+  if (error.code === 'canceled') return;
+  throw error;
+}
+```
+
+---
+
+<a name="prf-outputs"></a>
+
+### PRF outputs
+
+`prfFirst` and `prfSecond` are `Uint8Array`s of 32 bytes. A PRF output is a secret, usually a key or what a key is made from, so the addon never makes it into a string: a string cannot be overwritten. Overwrite the bytes once they are used:
+
+```javascript
+const credential = await webauthn.getCredential({ rpId, allowCredentials, prf: { eval: { first: salt } } });
+try {
+  await unlockWith(credential.prfFirst);
+} finally {
+  credential.prfFirst.fill(0);
+}
+```
+
+The addon overwrites its own copy when it hands the bytes over. The copy that macOS holds is out of its reach.
+
+---
+
+<a name="changes-in-200"></a>
+
+### Changes in 2.0.0
+
+Two changes break code written for 1.x:
+
+- `prfFirst` and `prfSecond` are `Uint8Array`s, no longer Base64 strings. See [PRF outputs](#prf-outputs).
+- `userID` of an assertion can be absent. In 1.x the addon crashed in that case: at an assertion with a credential that a security key does not store on itself.
+
+New:
+
+- PRF for security keys (macOS 26.4+).
+- Options `residentKey` and `preferImmediatelyAvailableCredentials`.
+- [`cancel()`](#cancel), and errors that carry a [`code`](#errors).
 
 ## macOS Platform Quirks
 
@@ -352,7 +450,13 @@ Apple's AuthenticationServices framework distinguishes between two authenticator
 | **Platform** | Built-in or tightly integrated with the device | Touch ID, Face ID, iCloud Keychain, cross-device via QR code |
 | **Security Key** | External FIDO2 hardware tokens | YubiKey, Titan Key, etc (via USB, NFC, or Bluetooth) |
 
-As of 2025, PRF and LargeBlob extensions are only available for **platform** authenticators.
+LargeBlob is available for **platform** authenticators only. PRF is available for platform authenticators from macOS 15.0 and for security keys from macOS 26.4.
+
+What was seen with PRF on macOS 26.6 (one security key with a PIN, and Touch ID):
+
+- A platform authenticator gives the PRF output at registration. The security key gave none at registration, only at assertion.
+- The system verifies the user whenever PRF is asked of a security key, also with `userVerification: 'discouraged'`: it asks for the key's PIN. Chrome does the same.
+- For the same credential, salt and `rpId`, the output is the same as Chrome's (`navigator.credentials.get` with `prf.eval.first`).
 
 ### Differences from Browser WebAuthn
 
@@ -364,7 +468,8 @@ This addon differs from the standard browser-based Web Authentication API (`navi
 | `rp.name` | Human-readable RP name shown to user | Not supported — macOS shows `rpId` domain instead |
 | `timeout` | Configurable operation timeout | Not supported — system manages timeouts internally |
 | `pubKeyCredParams` | Multiple algorithms supported | ES256 only (hardcoded by Apple) |
-| PRF, LargeBlob | Available on all authenticators | Platform authenticators only — see [Platform vs Security Key](#platform-vs-security-key-authenticators) |
+| PRF, LargeBlob | Available on all authenticators | LargeBlob: platform authenticators only. PRF: security keys from macOS 26.4 — see [Platform vs Security Key](#platform-vs-security-key-authenticators) |
+| `residentKey` | For every authenticator | Security keys only — a platform passkey is always stored |
 
 ## Troubleshooting
 
@@ -380,9 +485,15 @@ The `rpId` domain is not associated with your app. Follow [Configuring Entitleme
 
 Your app uses restricted entitlements (`associated-domains`) but no matching provisioning profile is installed. macOS blocks such apps with a generic "could not be opened" dialog (system logs show "No matching profile found"). Follow [Provisioning Profile Setup](#provisioning-profile-setup) to create and install a development profile for your bundle ID.
 
+On macOS 26 an app signed with a Developer ID certificate was seen to start anyway, without the entitlement, so the first sign of the problem is a passkey request that fails. The system log then has `Unsatisfied entitlements: com.apple.application-identifier` from `taskgated-helper` and `Soft-restriction provisioning profile validation failure` from `amfid`:
+
+```bash
+/usr/bin/log show --last 5m --predicate 'process == "taskgated-helper" OR process == "amfid"' | grep -i -E "entitlement|profile"
+```
+
 ### PRF or LargeBlob extensions are not working
 
-These extensions are only supported for platform authenticators (Touch ID / iCloud Keychain), not security keys. Use `authenticators: ['platform']` to restrict to platform keys when using these extensions.
+LargeBlob is only supported for platform authenticators (Touch ID / iCloud Keychain), not security keys. PRF for a security key needs macOS 26.4 or later: on an older system the answer of a security key has no `prfFirst`. A security key may also give no PRF output at registration: ask for it with `getCredential`.
 
 ## Plugin Development
 
@@ -414,7 +525,7 @@ npm install
 npm run build
 ```
 
-This compiles the Swift code, builds the native addon, and copies the `.node` binary to `native/`.
+This compiles the Swift code, builds the native addon, and copies the `.node` binary to `native/`. Every build starts from a clean folder.
 
 ### WebAuthn Playground (Development App)
 

@@ -2,6 +2,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import "WebAuthnMacBridge.h"
 #include <napi.h>
+#include <string.h>
 
 class WebAuthnMacAddon : public Napi::ObjectWrap<WebAuthnMacAddon> {
 public:
@@ -9,6 +10,7 @@ public:
         Napi::Function func = DefineClass(env, "WebAuthnMacAddon", {
             InstanceMethod("createCredential", &WebAuthnMacAddon::CreateCredential),
             InstanceMethod("getCredential", &WebAuthnMacAddon::GetCredential),
+            InstanceMethod("cancel", &WebAuthnMacAddon::Cancel),
             InstanceMethod("managePasswords", &WebAuthnMacAddon::ManagePasswords)
         });
 
@@ -28,10 +30,47 @@ private:
         Napi::Promise::Deferred* deferred;
         void* result;  // CFRetained NSDictionary
         std::string error;
+        std::string errorName;
+        std::string errorDomain;
+        double errorCode;
         bool hasError;
 
+        AsyncDictData(Napi::Promise::Deferred* deferred, NSDictionary* result, NSError* error)
+            : deferred(deferred),
+              result(result ? (void*)CFBridgingRetain(result) : nullptr),
+              errorCode(0),
+              hasError(error != nil) {
+            if (error) {
+                this->error = [[error localizedDescription] UTF8String];
+                NSString* name = error.userInfo[WebAuthnMacErrorNameKey];
+                errorName = [name isKindOfClass:[NSString class]] ? [name UTF8String] : "unknown";
+                errorDomain = [error.domain UTF8String];
+                errorCode = (double)error.code;
+            }
+        }
+
+        // The JavaScript error: its message, and what tells failures apart.
+        // `code` is the error's name, `domain` and `nativeCode` are the system's own.
+        Napi::Value ErrorValue(Napi::Env env) const {
+            Napi::Error jsError = Napi::Error::New(env, error);
+            jsError.Set("code", Napi::String::New(env, errorName));
+            jsError.Set("domain", Napi::String::New(env, errorDomain));
+            jsError.Set("nativeCode", Napi::Number::New(env, errorCode));
+            return jsError.Value();
+        }
+
+        // The secret bytes of the result (PRF outputs) are overwritten before the
+        // result is released: JavaScript has its own copy by then, or never gets one.
         ~AsyncDictData() {
             if (result) {
+                NSDictionary* dict = (__bridge NSDictionary*)result;
+                for (NSString* key in dict) {
+                    id value = dict[key];
+                    if ([value isKindOfClass:[NSMutableData class]]) {
+                        NSMutableData* data = (NSMutableData*)value;
+                        memset_s([data mutableBytes], [data length], 0, [data length]);
+                    }
+                }
                 CFRelease(result);
             }
         }
@@ -84,7 +123,14 @@ private:
             id value = dict[key];
             std::string keyStr = [key UTF8String];
 
-            if ([value isKindOfClass:[NSString class]]) {
+            if ([value isKindOfClass:[NSData class]]) {
+                // Bytes go to JavaScript as a Uint8Array over a buffer of its own,
+                // which its holder can overwrite.
+                NSData* data = (NSData*)value;
+                Napi::ArrayBuffer buffer = Napi::ArrayBuffer::New(env, [data length]);
+                memcpy(buffer.Data(), [data bytes], [data length]);
+                obj.Set(keyStr, Napi::Uint8Array::New(env, [data length], buffer, 0));
+            } else if ([value isKindOfClass:[NSString class]]) {
                 obj.Set(keyStr, Napi::String::New(env, [(NSString*)value UTF8String]));
             } else if ([value isKindOfClass:[NSNumber class]]) {
                 NSNumber* num = (NSNumber*)value;
@@ -145,7 +191,7 @@ private:
                     Napi::Env napi_env(env);
                     Napi::HandleScope scope(napi_env);
                     if (asyncData->hasError) {
-                        asyncData->deferred->Reject(Napi::Error::New(napi_env, asyncData->error).Value());
+                        asyncData->deferred->Reject(asyncData->ErrorValue(napi_env));
                     } else {
                         Napi::Object result = NSDictionaryToNapiObject(napi_env, asyncData->result);
                         asyncData->deferred->Resolve(result);
@@ -164,12 +210,7 @@ private:
         }
 
         [WebAuthnMacBridge createCredential:options completion:^(NSDictionary* result, NSError* error) {
-            auto* asyncData = new AsyncDictData{
-                deferred,
-                result ? (void*)CFBridgingRetain(result) : nullptr,
-                error ? std::string([[error localizedDescription] UTF8String]) : "",
-                error != nil
-            };
+            auto* asyncData = new AsyncDictData(deferred, result, error);
 
             napi_call_threadsafe_function(tsfn, asyncData, napi_tsfn_blocking);
             napi_release_threadsafe_function(tsfn, napi_tsfn_release);
@@ -209,7 +250,7 @@ private:
                     Napi::Env napi_env(env);
                     Napi::HandleScope scope(napi_env);
                     if (asyncData->hasError) {
-                        asyncData->deferred->Reject(Napi::Error::New(napi_env, asyncData->error).Value());
+                        asyncData->deferred->Reject(asyncData->ErrorValue(napi_env));
                     } else {
                         Napi::Object result = NSDictionaryToNapiObject(napi_env, asyncData->result);
                         asyncData->deferred->Resolve(result);
@@ -228,18 +269,19 @@ private:
         }
 
         [WebAuthnMacBridge getCredential:options completion:^(NSDictionary* result, NSError* error) {
-            auto* asyncData = new AsyncDictData{
-                deferred,
-                result ? (void*)CFBridgingRetain(result) : nullptr,
-                error ? std::string([[error localizedDescription] UTF8String]) : "",
-                error != nil
-            };
+            auto* asyncData = new AsyncDictData(deferred, result, error);
 
             napi_call_threadsafe_function(tsfn, asyncData, napi_tsfn_blocking);
             napi_release_threadsafe_function(tsfn, napi_tsfn_release);
         }];
 
         return promise;
+    }
+
+    Napi::Value Cancel(const Napi::CallbackInfo& info) {
+        Napi::Env env = info.Env();
+        [WebAuthnMacBridge cancel];
+        return env.Undefined();
     }
 
     Napi::Value ManagePasswords(const Napi::CallbackInfo& info) {

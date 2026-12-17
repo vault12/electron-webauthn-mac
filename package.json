@@ -1,14 +1,14 @@
 {
   "name": "electron-webauthn-mac",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "A native WebAuthn addon for Electron on macOS",
   "main": "js/index.js",
   "types": "js/index.d.ts",
   "gypfile": false,
   "scripts": {
     "clean": "rm -rf build build_swift native",
-    "build": "node-gyp configure && node-gyp build && mkdir -p native && cp build/Release/webauthn_mac_addon.node native/",
-    "rebuild": "npm run clean && npm run build",
+    "build": "npm run clean && node-gyp configure && node-gyp build && mkdir -p native && cp build/Release/webauthn_mac_addon.node native/",
+    "rebuild": "npm run build",
     "prepublishOnly": "npm run build"
   },
   "license": "MIT",

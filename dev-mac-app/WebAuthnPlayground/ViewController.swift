@@ -46,8 +46,7 @@ final class ViewController: NSViewController {
 
                 switch credential {
                 case .platform(_, _, _, _, _, _, _, _, let prfFirst, _):
-                    guard let prfKeyBase64 = prfFirst,
-                          let prfKeyData = Data(base64Encoded: prfKeyBase64) else {
+                    guard let prfKeyData = prfFirst.map({ $0 as Data }) else {
                         self.showResult("❌ PRF not supported or no key returned")
                         return
                     }
@@ -57,7 +56,7 @@ final class ViewController: NSViewController {
                         DispatchQueue.main.async {
                             self.cipherTextField.stringValue = ciphertext
                         }
-                        let prfPreview = String(prfKeyBase64.prefix(16)) + "..."
+                        let prfPreview = String(prfKeyData.base64EncodedString().prefix(16)) + "..."
                         self.showResult("""
                         🔐 ENCRYPTION SUCCESS
 
@@ -99,8 +98,7 @@ final class ViewController: NSViewController {
 
                 switch credential {
                 case .platform(_, _, _, _, _, _, _, _, let prfFirst, _):
-                    guard let prfKeyBase64 = prfFirst,
-                          let prfKeyData = Data(base64Encoded: prfKeyBase64) else {
+                    guard let prfKeyData = prfFirst.map({ $0 as Data }) else {
                         self.showResult("❌ PRF not supported or no key returned")
                         return
                     }
@@ -110,7 +108,7 @@ final class ViewController: NSViewController {
                         DispatchQueue.main.async {
                             self.clearTextField.stringValue = plaintext
                         }
-                        let prfPreview = String(prfKeyBase64.prefix(16)) + "..."
+                        let prfPreview = String(prfKeyData.base64EncodedString().prefix(16)) + "..."
                         self.showResult("""
                         🔓 DECRYPTION SUCCESS
 

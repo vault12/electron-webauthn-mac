@@ -217,10 +217,10 @@ export interface PlatformRegistrationCredential {
    * @remarks macOS 15.0+ / iOS 18.0+
    */
   prfEnabled?: boolean;
-  /** Base64-encoded first PRF output (if available, platform keys only) */
-  prfFirst?: string;
-  /** Base64-encoded second PRF output (if available, platform keys only) */
-  prfSecond?: string;
+  /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfFirst?: Uint8Array;
+  /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfSecond?: Uint8Array;
 }
 
 /**
@@ -250,10 +250,10 @@ export interface SecurityKeyRegistrationCredential {
    * @remarks macOS 26.4+ / iOS 26.4+
    */
   prfEnabled?: boolean;
-  /** Base64-encoded first PRF output (if available) */
-  prfFirst?: string;
-  /** Base64-encoded second PRF output (if available) */
-  prfSecond?: string;
+  /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfFirst?: Uint8Array;
+  /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfSecond?: Uint8Array;
 }
 
 /** Registration credential (union type) */
@@ -297,10 +297,10 @@ export interface PlatformAssertionCredential {
    * @remarks macOS 15.0+ / iOS 18.0+
    */
   prfEnabled?: boolean;
-  /** Base64-encoded first PRF output (if available, platform keys only) */
-  prfFirst?: string;
-  /** Base64-encoded second PRF output (if available, platform keys only) */
-  prfSecond?: string;
+  /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfFirst?: Uint8Array;
+  /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfSecond?: Uint8Array;
 }
 
 /**
@@ -332,16 +332,52 @@ export interface SecurityKeyAssertionCredential {
    * @remarks macOS 26.4+ / iOS 26.4+
    */
   prfEnabled?: boolean;
-  /** Base64-encoded first PRF output (if available) */
-  prfFirst?: string;
-  /** Base64-encoded second PRF output (if available) */
-  prfSecond?: string;
+  /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfFirst?: Uint8Array;
+  /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfSecond?: Uint8Array;
 }
 
 /** Assertion credential (union type) */
 export type AssertionCredential =
   | PlatformAssertionCredential
   | SecurityKeyAssertionCredential;
+
+// ============================================================================
+// Errors
+// ============================================================================
+
+/**
+ * What a failed request is told by (`error.code`)
+ * - 'canceled': the user closed the system's window, or `cancel()` was called
+ * - 'matchedExcludedCredential': the authenticator holds one of `excludeCredentials` (macOS 15.0+)
+ * - 'notInteractive': the request needed a window and could show none
+ * - 'failed', 'invalidResponse', 'notHandled': the system's other failures
+ * - 'deviceNotConfiguredForPasskeyCreation': the Mac cannot make a passkey as it is set up (macOS 26.0+)
+ * - 'invalidOptions': a required option is missing
+ * - 'unknown': anything else; see `domain` and `nativeCode`
+ */
+export type WebAuthnMacErrorCode =
+  | 'canceled'
+  | 'matchedExcludedCredential'
+  | 'notInteractive'
+  | 'failed'
+  | 'invalidResponse'
+  | 'notHandled'
+  | 'deviceNotConfiguredForPasskeyCreation'
+  | 'invalidOptions'
+  | 'unknown';
+
+/**
+ * The error that `createCredential` and `getCredential` reject with
+ */
+export interface WebAuthnMacError extends Error {
+  code: WebAuthnMacErrorCode;
+  /** The system's error domain, e.g. 'com.apple.AuthenticationServices.AuthorizationError' */
+  domain: string;
+  /** The system's error code in that domain, e.g. 1001 */
+  nativeCode: number;
+}
 
 // ============================================================================
 // Main Export
@@ -366,6 +402,12 @@ export interface WebAuthnMacAddon {
    * @returns Assertion credential data
    */
   getCredential(options: GetCredentialOptions): Promise<AssertionCredential>;
+
+  /**
+   * Cancels the request in flight, if there is one: the system's window closes,
+   * and the request's promise rejects with the code 'canceled'.
+   */
+  cancel(): void;
 
   /**
    * Opens the Passwords app or System Settings → Passwords so the user can manage passkeys.

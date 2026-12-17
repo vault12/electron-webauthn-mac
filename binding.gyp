@@ -1,4 +1,8 @@
 {
+  "variables": {
+    "swift_arch": "<!(node -p \"'<(target_arch)' === 'x64' ? 'x86_64' : '<(target_arch)'\")",
+    "macos_minimum": "13.0"
+  },
   "targets": [{
     "target_name": "webauthn_mac_addon",
     "conditions": [
@@ -30,7 +34,7 @@
           "SWIFT_OBJC_BRIDGING_HEADER": "include/WebAuthnMacBridge.h",
           "SWIFT_VERSION": "5.0",
           "SWIFT_OBJC_INTERFACE_HEADER_NAME": "webauthn_mac_addon-Swift.h",
-          "MACOSX_DEPLOYMENT_TARGET": "11.0",
+          "MACOSX_DEPLOYMENT_TARGET": "<(macos_minimum)",
           "OTHER_CFLAGS": [
             "-ObjC++",
             "-fobjc-arc"
@@ -58,6 +62,7 @@
             ],
             "action": [
               "swiftc",
+              "-target", "<(swift_arch)-apple-macos<(macos_minimum)",
               "src/WebAuthnMac.swift",
               "src/PasskeyManager.swift",
               "-emit-objc-header-path", "./build_swift/webauthn_mac_addon-Swift.h",

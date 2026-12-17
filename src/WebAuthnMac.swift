@@ -1,12 +1,45 @@
 import Foundation
 import Cocoa
+import AuthenticationServices
 
 @objc public class WebAuthnMac: NSObject {
 
     // MARK: - Error Helper
 
+    /// The key of an error's name in its `userInfo`. The addon gives it to JavaScript as `error.code`.
+    @objc public static let errorNameKey = "WebAuthnMacErrorName"
+
+    /// An error of the options given: a required one is missing
     private static func makeError(_ method: String, _ message: String) -> NSError {
-        return NSError(domain: "WebAuthnMac", code: 1, userInfo: [NSLocalizedDescriptionKey: "[WebAuthnMac.swift] \(method): \(message)"])
+        return NSError(domain: "WebAuthnMac", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "[WebAuthnMac.swift] \(method): \(message)",
+            errorNameKey: "invalidOptions"
+        ])
+    }
+
+    /// An error of the system's, with its domain and code kept and a name to tell it by
+    private static func wrapError(_ method: String, _ error: Error) -> NSError {
+        let original = error as NSError
+        return NSError(domain: original.domain, code: original.code, userInfo: [
+            NSLocalizedDescriptionKey: "[WebAuthnMac.swift] \(method): \(original.localizedDescription)",
+            errorNameKey: errorName(original)
+        ])
+    }
+
+    /// The name of an authorization error. Codes are compared as numbers,
+    /// because the newer ones are not declared on every system the addon runs on.
+    private static func errorName(_ error: NSError) -> String {
+        guard error.domain == ASAuthorizationErrorDomain else { return "unknown" }
+        switch error.code {
+        case 1001: return "canceled"
+        case 1002: return "invalidResponse"
+        case 1003: return "notHandled"
+        case 1004: return "failed"
+        case 1005: return "notInteractive"
+        case 1006: return "matchedExcludedCredential"
+        case 1010: return "deviceNotConfiguredForPasskeyCreation"
+        default: return "unknown"
+        }
     }
 
     // MARK: - Create Credential
@@ -121,7 +154,7 @@ import Cocoa
                     completion(result, nil)
                 },
                 onError: { error in
-                    completion(nil, makeError("createCredential()", error.localizedDescription))
+                    completion(nil, wrapError("createCredential()", error))
                 }
             )
         }
@@ -205,9 +238,18 @@ import Cocoa
                     completion(result, nil)
                 },
                 onError: { error in
-                    completion(nil, makeError("getCredential()", error.localizedDescription))
+                    completion(nil, wrapError("getCredential()", error))
                 }
             )
+        }
+    }
+
+    // MARK: - Cancel
+
+    /// Cancels the request in flight, if there is one. Its completion gets the error `canceled`.
+    @objc public static func cancel() {
+        DispatchQueue.main.async {
+            PasskeyManager.cancelActiveRequest()
         }
     }
 

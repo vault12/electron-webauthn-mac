@@ -33,6 +33,13 @@ class WebAuthnMacAddon {
   }
 
   /**
+   * Cancels the request in flight, if there is one. Its promise rejects with the code 'canceled'.
+   */
+  cancel() {
+    return this.addon.cancel()
+  }
+
+  /**
    * Opens the macOS system password manager (Settings > Passwords)
    */
   managePasswords() {
