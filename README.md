@@ -209,7 +209,7 @@ Apps using the `com.apple.developer.associated-domains` entitlement require a **
 * [`managePasswords()`](#manage-passwords)
 * [Errors](#errors)
 * [PRF outputs](#prf-outputs)
-* [Changes in 2.0.0](#changes-in-200)
+* [Changes in 1.1.0](#changes-in-110)
 
 <a name="create-credential"></a>
 
@@ -400,14 +400,14 @@ The addon overwrites its own copy when it hands the bytes over. The copy that ma
 
 ---
 
-<a name="changes-in-200"></a>
+<a name="changes-in-110"></a>
 
-### Changes in 2.0.0
+### Changes in 1.1.0
 
-Two changes break code written for 1.x:
+Two changes break code written for 1.0.0:
 
 - `prfFirst` and `prfSecond` are `Uint8Array`s, no longer Base64 strings. See [PRF outputs](#prf-outputs).
-- `userID` of an assertion can be absent. In 1.x the addon crashed in that case: at an assertion with a credential that a security key does not store on itself.
+- `userID` of an assertion can be absent. In 1.0.0 the addon crashed in that case: at an assertion with a credential that a security key does not store on itself.
 
 New:
 
