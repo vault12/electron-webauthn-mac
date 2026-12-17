@@ -420,10 +420,10 @@ New:
 ### How It Works
 
 The addon provides native WebAuthn/Passkey functionality using:
-- **Swift**: Core passkey logic using AuthenticationServices framework (`src/PasskeyManager.swift`)
-- **Objective-C**: Bridge between Swift and C++
-- **C++**: N-API bindings for Node.js integration
+- **Swift**: Core passkey logic using AuthenticationServices framework (`src/PasskeyManager.swift`), and the addon's face to Node (`src/NodeAddon.swift`)
 - **JavaScript/TypeScript**: User-friendly wrapper API with full type definitions
+
+There is no Objective-C or C++ in between. Node-API is a C interface, and Swift calls it directly: its headers come in through a module map (`src/CNodeAPI`), and the function Node looks for when it loads the addon is exported from Swift under its C name with `@c`. Options and results that are not secret cross as JSON. PRF outputs cross as bytes.
 
 > [!NOTE]
 > All credentials use **ES256** algorithm (ECDSA P-256 with SHA-256) — the only algorithm supported by Apple's AuthenticationServices.
@@ -499,8 +499,8 @@ LargeBlob is only supported for platform authenticators (Touch ID / iCloud Keych
 
 ### Prerequisites
 
-- macOS 13.0+ (Ventura or later)
-- Xcode 15+ with Command Line Tools (`xcode-select --install`)
+- macOS 13.0+ (Ventura or later) to run the addon
+- Xcode 26.4+ to build it: the code uses Swift 6.3 (`@c`) and the macOS 26.4 SDK (PRF for security keys)
 - Node.js 18+ with npm
 - Apple Developer account (for code signing)
 
@@ -508,12 +508,14 @@ LargeBlob is only supported for platform authenticators (Touch ID / iCloud Keych
 
 ```
 electron-webauthn-mac/
-├── src/                       # Swift/Objective-C/C++ source code
-│   └── PasskeyManager.swift   # Core WebAuthn logic (used by addon and dev app)
+├── src/                       # Swift source code
+│   ├── PasskeyManager.swift   # Core WebAuthn logic (used by addon and dev app)
+│   ├── WebAuthnMac.swift      # Requests with options and results as dictionaries
+│   ├── NodeAddon.swift        # The addon's functions as Node sees them (Node-API)
+│   └── CNodeAPI/              # Module map that brings Node-API's headers into Swift
 ├── js/                        # JavaScript wrapper + TypeScript definitions
-├── include/                   # Header file
 ├── native/                    # Prebuilt .node binary (generated)
-├── binding.gyp                # node-gyp build configuration
+├── build.sh                   # The build: one swiftc command
 ├── example-electron-app/      # Example Electron application
 └── dev-mac-app/               # Native macOS dev app (Xcode project)
 ```
@@ -525,7 +527,7 @@ npm install
 npm run build
 ```
 
-This compiles the Swift code, builds the native addon, and copies the `.node` binary to `native/`. Every build starts from a clean folder.
+This compiles the Swift code into `native/webauthn_mac_addon.node` with one `swiftc` command (`build.sh`). There is no node-gyp: the only package the build needs is `node-api-headers`, Node-API's own header files. The addon is built for the architecture of the Mac that builds it; `ARCH=x86_64 npm run build` builds for the other.
 
 ### WebAuthn Playground (Development App)
 

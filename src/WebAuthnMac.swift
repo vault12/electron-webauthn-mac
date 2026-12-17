@@ -2,12 +2,13 @@ import Foundation
 import Cocoa
 import AuthenticationServices
 
-@objc public class WebAuthnMac: NSObject {
+/// The addon's requests, with options and results as dictionaries
+enum WebAuthnMac {
 
     // MARK: - Error Helper
 
-    /// The key of an error's name in its `userInfo`. The addon gives it to JavaScript as `error.code`.
-    @objc public static let errorNameKey = "WebAuthnMacErrorName"
+    /// The key of an error's name in its `userInfo`. JavaScript gets it as `error.code`.
+    static let errorNameKey = "WebAuthnMacErrorName"
 
     /// An error of the options given: a required one is missing
     private static func makeError(_ method: String, _ message: String) -> NSError {
@@ -44,7 +45,7 @@ import AuthenticationServices
 
     // MARK: - Create Credential
 
-    @objc public static func createCredential(_ optionsDict: NSDictionary, completion: @escaping (NSDictionary?, NSError?) -> Void) {
+    static func createCredential(_ optionsDict: NSDictionary, completion: @escaping (NSDictionary?, NSError?) -> Void) {
         DispatchQueue.main.async {
             // Parse required fields
             guard let rpId = optionsDict["rpId"] as? String else {
@@ -162,7 +163,7 @@ import AuthenticationServices
 
     // MARK: - Get Credential
 
-    @objc public static func getCredential(_ optionsDict: NSDictionary, completion: @escaping (NSDictionary?, NSError?) -> Void) {
+    static func getCredential(_ optionsDict: NSDictionary, completion: @escaping (NSDictionary?, NSError?) -> Void) {
         DispatchQueue.main.async {
             // Parse required fields
             guard let rpId = optionsDict["rpId"] as? String else {
@@ -247,7 +248,7 @@ import AuthenticationServices
     // MARK: - Cancel
 
     /// Cancels the request in flight, if there is one. Its completion gets the error `canceled`.
-    @objc public static func cancel() {
+    static func cancel() {
         DispatchQueue.main.async {
             PasskeyManager.cancelActiveRequest()
         }
@@ -255,7 +256,7 @@ import AuthenticationServices
 
     // MARK: - Manage Passwords
 
-    @objc public static func managePasswords() {
+    static func managePasswords() {
         DispatchQueue.main.async {
             let manager = PasskeyManager()
             manager.managePasswords()

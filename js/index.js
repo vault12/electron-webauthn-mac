@@ -3,8 +3,7 @@ class WebAuthnMacAddon {
     if (process.platform !== 'darwin') {
       throw new Error('[electron-webauthn-mac] This module is only available on macOS')
     }
-    const native = require('../native/webauthn_mac_addon.node')
-    this.addon = new native.WebAuthnMacAddon()
+    this.addon = require('../native/webauthn_mac_addon.node')
   }
 
   /**
