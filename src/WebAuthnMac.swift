@@ -81,6 +81,19 @@ import Cocoa
                 options.largeBlobRequired = largeBlobRequired
             }
 
+            if let residentKey = optionsDict["residentKey"] as? String {
+                switch residentKey {
+                case "discouraged": options.residentKey = .discouraged
+                case "preferred": options.residentKey = .preferred
+                case "required": options.residentKey = .required
+                default: break
+                }
+            }
+
+            if let preferImmediate = optionsDict["preferImmediatelyAvailableCredentials"] as? Bool {
+                options.preferImmediatelyAvailableCredentials = preferImmediate
+            }
+
             if let prfDict = optionsDict["prf"] as? [String: Any] {
                 if prfDict["checkForSupport"] as? Bool == true {
                     options.prf = .checkForSupport
@@ -172,6 +185,10 @@ import Cocoa
                 options.prf = .eval(first: firstData, second: secondData)
             }
 
+            if let preferImmediate = optionsDict["preferImmediatelyAvailableCredentials"] as? Bool {
+                options.preferImmediatelyAvailableCredentials = preferImmediate
+            }
+
             // Create manager and perform request
             // Note: The manager is retained by the ASAuthorizationController and completion closures,
             // so we don't need to store it in a static variable (which would cause race conditions)
@@ -230,13 +247,22 @@ import Cocoa
                 dict["prfSecond"] = prfSecond
             }
 
-        case .securityKey(let credentialID, let attestationObject, let clientDataJSON, let transports):
+        case .securityKey(let credentialID, let attestationObject, let clientDataJSON, let transports, let prfEnabled, let prfFirst, let prfSecond):
             dict["type"] = "securityKey"
             dict["credentialID"] = credentialID
             dict["attestationObject"] = attestationObject
             dict["clientDataJSON"] = clientDataJSON
             if let transports = transports {
                 dict["transports"] = transports
+            }
+            if let prfEnabled = prfEnabled {
+                dict["prfEnabled"] = prfEnabled
+            }
+            if let prfFirst = prfFirst {
+                dict["prfFirst"] = prfFirst
+            }
+            if let prfSecond = prfSecond {
+                dict["prfSecond"] = prfSecond
             }
         }
 
@@ -249,7 +275,9 @@ import Cocoa
         switch credential {
         case .platform(let userID, let credentialID, let authenticatorData, let clientDataJSON, let signature, let attachment, let largeBlobResult, let prfEnabled, let prfFirst, let prfSecond):
             dict["type"] = "platform"
-            dict["userID"] = userID
+            if let userID = userID {
+                dict["userID"] = userID
+            }
             dict["credentialID"] = credentialID
             dict["authenticatorData"] = authenticatorData
             dict["clientDataJSON"] = clientDataJSON
@@ -281,15 +309,26 @@ import Cocoa
                 dict["prfSecond"] = prfSecond
             }
 
-        case .securityKey(let userID, let credentialID, let authenticatorData, let clientDataJSON, let signature, let appID):
+        case .securityKey(let userID, let credentialID, let authenticatorData, let clientDataJSON, let signature, let appID, let prfEnabled, let prfFirst, let prfSecond):
             dict["type"] = "securityKey"
-            dict["userID"] = userID
+            if let userID = userID {
+                dict["userID"] = userID
+            }
             dict["credentialID"] = credentialID
             dict["authenticatorData"] = authenticatorData
             dict["clientDataJSON"] = clientDataJSON
             dict["signature"] = signature
             if let appID = appID {
                 dict["appID"] = appID
+            }
+            if let prfEnabled = prfEnabled {
+                dict["prfEnabled"] = prfEnabled
+            }
+            if let prfFirst = prfFirst {
+                dict["prfFirst"] = prfFirst
+            }
+            if let prfSecond = prfSecond {
+                dict["prfSecond"] = prfSecond
             }
         }
 

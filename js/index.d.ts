@@ -27,6 +27,14 @@ export type UserVerificationRequirement = 'required' | 'preferred' | 'discourage
 export type AttestationPreference = 'none' | 'indirect' | 'direct' | 'enterprise';
 
 /**
+ * Resident key requirement: whether a security key stores the credential on itself
+ * - 'discouraged': The key should not store the credential, if possible
+ * - 'preferred': The key should store the credential, if possible
+ * - 'required': The key must store the credential
+ */
+export type ResidentKeyRequirement = 'discouraged' | 'preferred' | 'required';
+
+/**
  * Credential descriptor for excludeCredentials / allowCredentials
  */
 export interface CredentialDescriptor {
@@ -48,9 +56,7 @@ export interface CredentialDescriptor {
  *
  * These correspond to `extensions.prf === true` and `extensions.prf.eval = { first, second? }` on the web side.
  *
- * ⚠️ **Platform keys only** - not supported on security keys
- *
- * @remarks macOS 15.0+ / iOS 18.0+
+ * @remarks Platform keys: macOS 15.0+ / iOS 18.0+. Security keys: macOS 26.4+ / iOS 26.4+
  */
 export type PRFRegistrationRequest =
   | { checkForSupport: true }
@@ -62,9 +68,7 @@ export type PRFRegistrationRequest =
  * Only `eval` is allowed because checking support is not available for assertions.
  * Corresponds to `extensions.prf.eval = { first, second? }` on the web side.
  *
- * ⚠️ **Platform keys only** - not supported on security keys
- *
- * @remarks macOS 15.0+ / iOS 18.0+
+ * @remarks Platform keys: macOS 15.0+ / iOS 18.0+. Security keys: macOS 26.4+ / iOS 26.4+
  */
 export interface PRFAssertionRequest {
   eval: {
@@ -138,10 +142,16 @@ export interface CreateCredentialOptions {
   /**
    * PRF extension request. Use `{ checkForSupport: true }` to check for PRF availability,
    * or `{ eval: { first, second? } }` to compute PRF values.
-   * ⚠️ Platform keys only - not supported on security keys
-   * @remarks macOS 15.0+
+   * @remarks Platform keys: macOS 15.0+. Security keys: macOS 26.4+
    */
   prf?: PRFRegistrationRequest;
+  /**
+   * Whether a security key should store the credential on itself (default: the system's choice).
+   * ⚠️ Security keys only
+   */
+  residentKey?: ResidentKeyRequirement;
+  /** Whether the system is asked to prefer credentials that are available at once (default: true) */
+  preferImmediatelyAvailableCredentials?: boolean;
 }
 
 /**
@@ -164,10 +174,11 @@ export interface GetCredentialOptions {
   largeBlobOperation?: LargeBlobOperationRequest;
   /**
    * PRF extension request. Use `{ eval: { first, second? } }` to compute PRF values.
-   * ⚠️ Platform keys only - not supported on security keys
-   * @remarks macOS 15.0+ / iOS 18.0+
+   * @remarks Platform keys: macOS 15.0+ / iOS 18.0+. Security keys: macOS 26.4+ / iOS 26.4+
    */
   prf?: PRFAssertionRequest;
+  /** Whether the system is asked to prefer credentials that are available at once (default: true) */
+  preferImmediatelyAvailableCredentials?: boolean;
 }
 
 // ============================================================================
@@ -234,6 +245,15 @@ export interface SecurityKeyRegistrationCredential {
    * @remarks macOS 14.5+
    */
   transports?: string[];
+  /**
+   * Whether the security key supports the pseudo-random function extension
+   * @remarks macOS 26.4+ / iOS 26.4+
+   */
+  prfEnabled?: boolean;
+  /** Base64-encoded first PRF output (if available) */
+  prfFirst?: string;
+  /** Base64-encoded second PRF output (if available) */
+  prfSecond?: string;
 }
 
 /** Registration credential (union type) */
@@ -246,8 +266,12 @@ export type RegistrationCredential =
  */
 export interface PlatformAssertionCredential {
   type: 'platform';
-  /** Base64-encoded user handle (user identifier from registration) */
-  userID: string;
+  /**
+   * Base64-encoded user handle (user identifier from registration).
+   * Absent when the authenticator returned none: a security key returns none
+   * for a credential it does not store on itself.
+   */
+  userID?: string;
   /** Base64-encoded credential ID that was used for authentication */
   credentialID: string;
   /** Base64-encoded authenticator data (rpIdHash, flags, signCount, extensions) */
@@ -284,8 +308,12 @@ export interface PlatformAssertionCredential {
  */
 export interface SecurityKeyAssertionCredential {
   type: 'securityKey';
-  /** Base64-encoded user handle (user identifier from registration) */
-  userID: string;
+  /**
+   * Base64-encoded user handle (user identifier from registration).
+   * Absent when the authenticator returned none: a security key returns none
+   * for a credential it does not store on itself.
+   */
+  userID?: string;
   /** Base64-encoded credential ID that was used for authentication */
   credentialID: string;
   /** Base64-encoded authenticator data (rpIdHash, flags, signCount, extensions) */
@@ -299,6 +327,15 @@ export interface SecurityKeyAssertionCredential {
    * @remarks macOS 14.5+
    */
   appID?: boolean;
+  /**
+   * Whether pseudo-random function extension was used
+   * @remarks macOS 26.4+ / iOS 26.4+
+   */
+  prfEnabled?: boolean;
+  /** Base64-encoded first PRF output (if available) */
+  prfFirst?: string;
+  /** Base64-encoded second PRF output (if available) */
+  prfSecond?: string;
 }
 
 /** Assertion credential (union type) */
