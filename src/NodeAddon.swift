@@ -197,6 +197,9 @@ public func registerModule(_ env: napi_env?, _ exports: napi_value?) -> napi_val
     expose(env, exports, "getCredential") { env, info in
         request(env, info, "getCredential", WebAuthnMac.getCredential)
     }
+    expose(env, exports, "signalUnknownCredential") { env, info in
+        request(env, info, "signalUnknownCredential", WebAuthnMac.signalUnknownCredential)
+    }
     expose(env, exports, "cancel") { _, _ in
         WebAuthnMac.cancel()
         return nil

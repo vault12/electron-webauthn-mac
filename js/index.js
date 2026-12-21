@@ -32,6 +32,18 @@ class WebAuthnMacAddon {
   }
 
   /**
+   * Tells the system's passkey providers that the relying party no longer knows a credential
+   * @param {SignalUnknownCredentialOptions} options - The relying party and the credential
+   * @returns {Promise<void>}
+   */
+  async signalUnknownCredential(options) {
+    if (!options?.rpId) throw new Error('[electron-webauthn-mac] signalUnknownCredential(): rpId is required')
+    if (!options?.credentialId) throw new Error('[electron-webauthn-mac] signalUnknownCredential(): credentialId is required')
+
+    await this.addon.signalUnknownCredential(options)
+  }
+
+  /**
    * Cancels the request in flight, if there is one. Its promise rejects with the code 'canceled'.
    */
   cancel() {

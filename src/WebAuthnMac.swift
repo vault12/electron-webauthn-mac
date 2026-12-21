@@ -18,6 +18,14 @@ enum WebAuthnMac {
         ])
     }
 
+    /// An error of the system the addon runs on: it is too old for the call
+    private static func unsupportedError(_ method: String, _ message: String) -> NSError {
+        return NSError(domain: "WebAuthnMac", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "[WebAuthnMac.swift] \(method): \(message)",
+            errorNameKey: "notSupported"
+        ])
+    }
+
     /// An error of the system's, with its domain and code kept and a name to tell it by
     private static func wrapError(_ method: String, _ error: Error) -> NSError {
         let original = error as NSError
@@ -251,6 +259,45 @@ enum WebAuthnMac {
     static func cancel() {
         DispatchQueue.main.async {
             PasskeyManager.cancelActiveRequest()
+        }
+    }
+
+    // MARK: - Signal Unknown Credential
+
+    /// Tells the system's passkey providers that the relying party no longer knows a credential,
+    /// so that the provider that keeps it may hide or remove it. Nothing is shown to the user.
+    /// The system has this from macOS 26.0, under one class there and another from macOS 26.2.
+    static func signalUnknownCredential(_ optionsDict: NSDictionary, completion: @escaping (NSDictionary?, NSError?) -> Void) {
+        let method = "signalUnknownCredential()"
+        guard let rpId = optionsDict["rpId"] as? String, !rpId.isEmpty else {
+            completion(nil, makeError(method, "rpId is required"))
+            return
+        }
+        guard let encoded = optionsDict["credentialId"] as? String,
+              let credentialID = Data(base64Encoded: encoded), !credentialID.isEmpty else {
+            completion(nil, makeError(method, "credentialId is required, in Base64"))
+            return
+        }
+        if #available(macOS 26.2, iOS 26.2, *) {
+            Task {
+                do {
+                    try await ASCredentialDataManager().reportUnknownPublicKeyCredential(relyingPartyIdentifier: rpId, credentialID: credentialID)
+                    completion([:], nil)
+                } catch {
+                    completion(nil, wrapError(method, error))
+                }
+            }
+        } else if #available(macOS 26.0, iOS 26.0, *) {
+            Task {
+                do {
+                    try await ASCredentialUpdater().reportUnknownPublicKeyCredential(relyingPartyIdentifier: rpId, credentialID: credentialID)
+                    completion([:], nil)
+                } catch {
+                    completion(nil, wrapError(method, error))
+                }
+            }
+        } else {
+            completion(nil, unsupportedError(method, "The system has no such call before macOS 26.0"))
         }
     }
 

@@ -181,6 +181,16 @@ export interface GetCredentialOptions {
   preferImmediatelyAvailableCredentials?: boolean;
 }
 
+/**
+ * Options for signalUnknownCredential
+ */
+export interface SignalUnknownCredentialOptions {
+  /** Relying party identifier (domain) */
+  rpId: string;
+  /** Base64-encoded ID of the credential the relying party no longer knows */
+  credentialId: string;
+}
+
 // ============================================================================
 // Credentials (Response Types)
 // ============================================================================
@@ -355,6 +365,7 @@ export type AssertionCredential =
  * - 'failed', 'invalidResponse', 'notHandled': the system's other failures
  * - 'deviceNotConfiguredForPasskeyCreation': the Mac cannot make a passkey as it is set up (macOS 26.0+)
  * - 'invalidOptions': a required option is missing
+ * - 'notSupported': the system is too old for the call
  * - 'unknown': anything else; see `domain` and `nativeCode`
  */
 export type WebAuthnMacErrorCode =
@@ -366,6 +377,7 @@ export type WebAuthnMacErrorCode =
   | 'notHandled'
   | 'deviceNotConfiguredForPasskeyCreation'
   | 'invalidOptions'
+  | 'notSupported'
   | 'unknown';
 
 /**
@@ -402,6 +414,15 @@ export interface WebAuthnMacAddon {
    * @returns Assertion credential data
    */
   getCredential(options: GetCredentialOptions): Promise<AssertionCredential>;
+
+  /**
+   * Tells the system's passkey providers that the relying party no longer knows a credential,
+   * so that the provider that keeps it may hide or remove it. Nothing is shown to the user.
+   * Like `PublicKeyCredential.signalUnknownCredential()` on the web.
+   * Rejects with the code 'notSupported' before macOS 26.0.
+   * @remarks macOS 26.0+ / iOS 26.0+
+   */
+  signalUnknownCredential(options: SignalUnknownCredentialOptions): Promise<void>;
 
   /**
    * Cancels the request in flight, if there is one: the system's window closes,

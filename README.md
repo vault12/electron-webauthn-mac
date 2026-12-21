@@ -205,6 +205,7 @@ Apps using the `com.apple.developer.associated-domains` entitlement require a **
 
 * [`createCredential(options)`](#create-credential)
 * [`getCredential(options)`](#get-credential)
+* [`signalUnknownCredential(options)`](#signal-unknown-credential)
 * [`cancel()`](#cancel)
 * [`managePasswords()`](#manage-passwords)
 * [Errors](#errors)
@@ -324,6 +325,33 @@ Authenticates a user using an existing passkey.
 
 ---
 
+<a name="signal-unknown-credential"></a>
+
+### `signalUnknownCredential(options)`
+
+Tells the system's passkey providers that the relying party no longer knows a credential, so that the provider that keeps it may hide or remove it. Call it when your app drops a passkey, or when a passkey was made and then never saved on your side. It is what `PublicKeyCredential.signalUnknownCredential()` is on the web. Nothing is shown to the user.
+
+The system has this call from macOS 26.0. Before that the promise rejects with the code `'notSupported'`. A security key that does not store the credential on itself has nothing to forget.
+
+**Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `rpId` | string | Yes | Relying Party identifier (your domain, e.g., `example.com`) |
+| `credentialId` | string | Yes | Base64-encoded ID of the credential |
+
+**Returns:** `Promise<void>`
+
+```javascript
+try {
+  await webauthn.signalUnknownCredential({ rpId: 'example.com', credentialId });
+} catch {
+  // A hint to the provider: nothing depends on it.
+}
+```
+
+---
+
 <a name="cancel"></a>
 
 ### `cancel()`
@@ -352,7 +380,7 @@ Opens the macOS system password manager (_Settings → Passwords_).
 
 ### Errors
 
-`createCredential` and `getCredential` reject with an `Error` that has three more properties:
+`createCredential`, `getCredential` and `signalUnknownCredential` reject with an `Error` that has three more properties:
 
 | Property | Type | Description |
 |----------|------|-------------|
@@ -368,6 +396,7 @@ Opens the macOS system password manager (_Settings → Passwords_).
 | `'failed'`, `'invalidResponse'`, `'notHandled'` | The system's other failures |
 | `'deviceNotConfiguredForPasskeyCreation'` | The Mac cannot make a passkey as it is set up (macOS 26.0+) |
 | `'invalidOptions'` | A required option is missing |
+| `'notSupported'` | The system is too old for the call (`signalUnknownCredential` before macOS 26.0) |
 | `'unknown'` | Anything else: look at `domain` and `nativeCode` |
 
 ```javascript
@@ -414,6 +443,7 @@ New:
 - PRF for security keys (macOS 26.4+).
 - Options `residentKey` and `preferImmediatelyAvailableCredentials`.
 - [`cancel()`](#cancel), and errors that carry a [`code`](#errors).
+- [`signalUnknownCredential()`](#signal-unknown-credential) (macOS 26.0+).
 
 ## macOS Platform Quirks
 
