@@ -471,8 +471,6 @@ These changes break code written for 1.0.0:
 - An option that takes Base64 and has other text rejects with the code `'invalidOptions'`: a credential id, a PRF salt, `largeBlobOperation.write`. Before, such an option was left out with no error: the request ran without PRF, and an excluded credential was not excluded. An empty `authenticators` list rejects with the same code.
 - `cancel()` cancels every request in flight, not only the one started last.
 
-Version 1.1.0 had the first two of these changes. It is deprecated: use 2.x.
-
 New:
 
 - PRF for security keys (macOS 26.4+).
