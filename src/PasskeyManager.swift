@@ -207,21 +207,19 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
     private var onAssertionSuccess: ((AssertionCredential) -> Void)?
     private var onError: ((Error) -> Void)?
 
-    /// Self-retain to prevent deallocation while waiting for ASAuthorizationController callback.
-    /// ASAuthorizationController holds a weak reference to its delegate, so we need to keep
-    /// ourselves alive until the callback fires. Released in delegate callbacks.
-    private var selfRetain: PasskeyManager?
-
     /// The controller of this manager's request, kept until the request ends
     private var controller: ASAuthorizationController?
 
     /// The managers whose requests are in flight, for `cancelRequestsInFlight()`.
+    /// Also keeps each manager alive while waiting for ASAuthorizationController's delegate callbacks
+    /// (ASAuthorizationController holds a weak reference to its delegate).
     /// Read and changed on the main thread only.
     private static var inFlight: [PasskeyManager] = []
 
     /// Cancels every request in flight. The caller of each gets the error `canceled`.
     static func cancelRequestsInFlight() {
-        inFlight.forEach { $0.controller?.cancel() }
+        let managers = inFlight
+        managers.forEach { $0.controller?.cancel() }
     }
 
     /// Ends the request: forgets its callbacks and its controller
@@ -231,7 +229,6 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
         onError = nil
         controller = nil
         PasskeyManager.inFlight.removeAll { $0 === self }
-        selfRetain = nil  // Release self-retain
     }
 
     /// Creates a new passkey (both platform keychain and external security key).
@@ -395,9 +392,6 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             return
         }
 
-        // Retain self until callback fires (ASAuthorizationController.delegate is weak)
-        self.selfRetain = self
-
         let controller = ASAuthorizationController(authorizationRequests: requests)
         controller.delegate = self
         controller.presentationContextProvider = self
@@ -521,9 +515,6 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             onError(error)
             return
         }
-
-        // Retain self until callback fires (ASAuthorizationController.delegate is weak)
-        self.selfRetain = self
 
         let controller = ASAuthorizationController(authorizationRequests: requests)
         controller.delegate = self
@@ -760,6 +751,12 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             return anchor
         }
         if let window = NSApplication.shared.keyWindow {
+            return window
+        }
+        if let window = NSApplication.shared.mainWindow {
+            return window
+        }
+        if let window = NSApplication.shared.orderedWindows.first(where: { $0.isVisible }) {
             return window
         }
         if let window = NSApplication.shared.windows.first {

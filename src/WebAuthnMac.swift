@@ -28,11 +28,75 @@ enum WebAuthnMac {
         return value != nil && !(value is NSNull)
     }
 
-    /// The credentials that an option lists. Throws when an id is missing or is not Base64.
-    /// Such an id would otherwise be an empty one, which matches no credential: an excluded
-    /// credential would be registered again.
+    /// A JSON boolean value, or nil when the value is not a boolean (distinguishing `true`/`false` from `1`/`0`).
+    private static func boolValue(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
+    private static let userVerificationOptions: [(String, UserVerificationRequirement)] = [
+        ("required", .required),
+        ("preferred", .preferred),
+        ("discouraged", .discouraged)
+    ]
+
+    private static let attestationOptions: [(String, AttestationPreference)] = [
+        ("none", AttestationPreference.none),
+        ("indirect", .indirect),
+        ("direct", .direct),
+        ("enterprise", .enterprise)
+    ]
+
+    private static let residentKeyOptions: [(String, ResidentKeyRequirement)] = [
+        ("discouraged", .discouraged),
+        ("preferred", .preferred),
+        ("required", .required)
+    ]
+
+    /// One of a fixed set of string values, or nil when the option is not given.
+    /// Throws when the value is not a string or is not one of the allowed names.
+    private static func namedOption<T>(
+        _ method: String,
+        _ name: String,
+        _ value: Any?,
+        _ allowed: [(String, T)]
+    ) throws -> T? {
+        guard isGiven(value) else { return nil }
+        if let string = value as? String,
+           let match = allowed.first(where: { $0.0 == string }) {
+            return match.1
+        }
+        let names = allowed.map { "\"\($0.0)\"" }.joined(separator: ", ")
+        throw makeError(method, "\(name) must be one of \(names)")
+    }
+
+    /// The authenticators that `authenticators` names, or nil when the option is not given.
+    /// Throws when it names none, or is no array of strings: the request would otherwise offer
+    /// both, and one meant for a security key alone would take a platform passkey.
+    private static func authenticatorTypes(_ method: String, _ value: Any?) throws -> [AuthenticatorType]? {
+        guard isGiven(value) else { return nil }
+        let types: [AuthenticatorType] = (value as? [String] ?? []).compactMap {
+            switch $0 {
+            case "platform": return .platform
+            case "securityKey": return .securityKey
+            default: return nil
+            }
+        }
+        guard !types.isEmpty else {
+            throw makeError(method, "authenticators must be an array that names \"platform\" or \"securityKey\"")
+        }
+        return types
+    }
+
+    /// The credentials that an option lists, or nil when the option is not given. Throws when
+    /// the list cannot be read (JSON makes `null` of an `undefined` in an array), or when an id
+    /// is missing or is not Base64. The request would otherwise go on without the list, or with
+    /// an id that matches no credential: an excluded credential would be registered again.
     private static func descriptors(_ method: String, _ name: String, _ value: Any?) throws -> [CredentialDescriptor]? {
-        guard let list = value as? [[String: Any]] else { return nil }
+        guard isGiven(value) else { return nil }
+        guard let list = value as? [[String: Any]] else {
+            throw makeError(method, "\(name) must be an array of { id, transports? } objects")
+        }
         return try list.map { item in
             guard let id = base64Bytes(item["id"]), !id.isEmpty else {
                 throw makeError(method, "\(name): every id must be a Base64 string")
@@ -52,6 +116,81 @@ enum WebAuthnMac {
             throw makeError(method, "prf.eval.second must be a Base64 string")
         }
         return (first, second)
+    }
+
+    /// Parses `prf` for registration (`createCredential`), or returns nil when omitted/`null` or `{ checkForSupport: false }`.
+    /// Throws when given a malformed shape instead of silently registering without PRF.
+    private static func prfRegistration(_ method: String, _ value: Any?) throws -> PRFRegistrationRequest? {
+        guard isGiven(value) else { return nil }
+        guard let dict = value as? [String: Any] else {
+            throw makeError(method, "prf must be { checkForSupport: true } or { eval: { first, second? } }")
+        }
+        let hasCheck = isGiven(dict["checkForSupport"])
+        let hasEval = isGiven(dict["eval"])
+        if hasCheck {
+            guard let check = boolValue(dict["checkForSupport"]) else {
+                throw makeError(method, "prf.checkForSupport must be a boolean")
+            }
+            if check {
+                guard !hasEval else {
+                    throw makeError(method, "prf cannot set both checkForSupport and eval")
+                }
+                return .checkForSupport
+            }
+            if !hasEval {
+                return nil
+            }
+        }
+        guard hasEval, let evalDict = dict["eval"] as? [String: Any] else {
+            throw makeError(method, "prf must be { checkForSupport: true } or { eval: { first, second? } }")
+        }
+        let salts = try prfSalts(method, evalDict)
+        return .eval(first: salts.first, second: salts.second)
+    }
+
+    /// Parses `prf` for assertion (`getCredential`), or returns nil when omitted/`null`.
+    /// Only `{ eval: { first, second? } }` is allowed for assertions.
+    private static func prfAssertion(_ method: String, _ value: Any?) throws -> PRFAssertionRequest? {
+        guard isGiven(value) else { return nil }
+        guard let dict = value as? [String: Any],
+              !isGiven(dict["checkForSupport"]),
+              let evalDict = dict["eval"] as? [String: Any] else {
+            throw makeError(method, "prf must be { eval: { first, second? } }")
+        }
+        let salts = try prfSalts(method, evalDict)
+        return .eval(first: salts.first, second: salts.second)
+    }
+
+    /// Parses `largeBlobOperation` for assertion (`getCredential`), or returns nil when omitted/`null` or `{ read: false }`.
+    /// Throws when given a malformed shape instead of silently skipping the blob operation.
+    private static func largeBlobOperation(_ method: String, _ value: Any?) throws -> LargeBlobOperationRequest? {
+        guard isGiven(value) else { return nil }
+        guard let dict = value as? [String: Any] else {
+            throw makeError(method, "largeBlobOperation must be { read: true } or { write: \"base64\" }")
+        }
+        let hasRead = isGiven(dict["read"])
+        let hasWrite = isGiven(dict["write"])
+        if hasRead {
+            guard let read = boolValue(dict["read"]) else {
+                throw makeError(method, "largeBlobOperation.read must be a boolean")
+            }
+            if read {
+                guard !hasWrite else {
+                    throw makeError(method, "largeBlobOperation cannot set both read and write")
+                }
+                return .read
+            }
+            if !hasWrite {
+                return nil
+            }
+        }
+        guard hasWrite else {
+            throw makeError(method, "largeBlobOperation must be { read: true } or { write: \"base64\" }")
+        }
+        guard let writeData = base64Bytes(dict["write"]) else {
+            throw makeError(method, "largeBlobOperation.write must be a Base64 string")
+        }
+        return .write(writeData)
     }
 
     /// An error of the system the addon runs on: it is too old for the call
@@ -118,86 +257,36 @@ enum WebAuthnMac {
             )
 
             // Parse optional fields
-            if let authenticatorsArray = optionsDict["authenticators"] as? [String] {
-                options.authenticators = authenticatorsArray.compactMap { str in
-                    switch str {
-                    case "platform": return .platform
-                    case "securityKey": return .securityKey
-                    default: return nil
-                    }
-                }
-            }
-
-            guard !options.authenticators.isEmpty else {
-                completion(nil, makeError("createCredential()", "authenticators must name \"platform\" or \"securityKey\""))
-                return
-            }
-
             do {
+                if let authenticators = try authenticatorTypes("createCredential()", optionsDict["authenticators"]) {
+                    options.authenticators = authenticators
+                }
                 options.excludeCredentials = try descriptors("createCredential()", "excludeCredentials", optionsDict["excludeCredentials"])
+                if let userVerification = try namedOption("createCredential()", "userVerification", optionsDict["userVerification"], userVerificationOptions) {
+                    options.userVerification = userVerification
+                }
+                if let attestation = try namedOption("createCredential()", "attestation", optionsDict["attestation"], attestationOptions) {
+                    options.attestation = attestation
+                }
+                if let residentKey = try namedOption("createCredential()", "residentKey", optionsDict["residentKey"], residentKeyOptions) {
+                    options.residentKey = residentKey
+                }
+                options.prf = try prfRegistration("createCredential()", optionsDict["prf"])
             } catch {
                 completion(nil, error as NSError)
                 return
-            }
-
-            if let userVerification = optionsDict["userVerification"] as? String {
-                switch userVerification {
-                case "required": options.userVerification = .required
-                case "preferred": options.userVerification = .preferred
-                case "discouraged": options.userVerification = .discouraged
-                default: break
-                }
-            }
-
-            if let attestation = optionsDict["attestation"] as? String {
-                switch attestation {
-                case "none": options.attestation = .none
-                case "indirect": options.attestation = .indirect
-                case "direct": options.attestation = .direct
-                case "enterprise": options.attestation = .enterprise
-                default: break
-                }
             }
 
             if let largeBlobRequired = optionsDict["largeBlobRequired"] as? Bool {
                 options.largeBlobRequired = largeBlobRequired
             }
 
-            if let residentKey = optionsDict["residentKey"] as? String {
-                switch residentKey {
-                case "discouraged": options.residentKey = .discouraged
-                case "preferred": options.residentKey = .preferred
-                case "required": options.residentKey = .required
-                default: break
-                }
-            }
-
             if let preferImmediate = optionsDict["preferImmediatelyAvailableCredentials"] as? Bool {
                 options.preferImmediatelyAvailableCredentials = preferImmediate
             }
 
-            if let prfDict = optionsDict["prf"] as? [String: Any] {
-                if prfDict["checkForSupport"] as? Bool == true {
-                    options.prf = .checkForSupport
-                } else if let evalDict = prfDict["eval"] as? [String: Any] {
-                    do {
-                        let salts = try prfSalts("createCredential()", evalDict)
-                        options.prf = .eval(first: salts.first, second: salts.second)
-                    } catch {
-                        completion(nil, error as NSError)
-                        return
-                    }
-                }
-            }
-
-            // Create manager and perform request
-            // Note: The manager is retained by the ASAuthorizationController and completion closures,
-            // so we don't need to store it in a static variable (which would cause race conditions)
+            // Create a fresh manager per request; PasskeyManager retains itself in `inFlight` until it finishes
             let manager = PasskeyManager()
-
-            if let window = NSApplication.shared.windows.first {
-                manager.setPresentationAnchor(window)
-            }
 
             manager.createCredential(
                 options: options,
@@ -226,73 +315,27 @@ enum WebAuthnMac {
             var options = PasskeyAssertionOptions(rpId: rpId)
 
             // Parse optional fields
-            if let authenticatorsArray = optionsDict["authenticators"] as? [String] {
-                options.authenticators = authenticatorsArray.compactMap { str in
-                    switch str {
-                    case "platform": return .platform
-                    case "securityKey": return .securityKey
-                    default: return nil
-                    }
-                }
-            }
-
-            guard !options.authenticators.isEmpty else {
-                completion(nil, makeError("getCredential()", "authenticators must name \"platform\" or \"securityKey\""))
-                return
-            }
-
             do {
+                if let authenticators = try authenticatorTypes("getCredential()", optionsDict["authenticators"]) {
+                    options.authenticators = authenticators
+                }
                 options.allowCredentials = try descriptors("getCredential()", "allowCredentials", optionsDict["allowCredentials"])
+                if let userVerification = try namedOption("getCredential()", "userVerification", optionsDict["userVerification"], userVerificationOptions) {
+                    options.userVerification = userVerification
+                }
+                options.largeBlobOperation = try largeBlobOperation("getCredential()", optionsDict["largeBlobOperation"])
+                options.prf = try prfAssertion("getCredential()", optionsDict["prf"])
             } catch {
                 completion(nil, error as NSError)
                 return
-            }
-
-            if let userVerification = optionsDict["userVerification"] as? String {
-                switch userVerification {
-                case "required": options.userVerification = .required
-                case "preferred": options.userVerification = .preferred
-                case "discouraged": options.userVerification = .discouraged
-                default: break
-                }
-            }
-
-            if let largeBlobDict = optionsDict["largeBlobOperation"] as? [String: Any] {
-                if largeBlobDict["read"] as? Bool == true {
-                    options.largeBlobOperation = .read
-                } else if isGiven(largeBlobDict["write"]) {
-                    // Data that cannot be read would otherwise leave the blob as it was, with no error.
-                    guard let writeData = base64Bytes(largeBlobDict["write"]) else {
-                        completion(nil, makeError("getCredential()", "largeBlobOperation.write must be a Base64 string"))
-                        return
-                    }
-                    options.largeBlobOperation = .write(writeData)
-                }
-            }
-
-            if let prfDict = optionsDict["prf"] as? [String: Any],
-               let evalDict = prfDict["eval"] as? [String: Any] {
-                do {
-                    let salts = try prfSalts("getCredential()", evalDict)
-                    options.prf = .eval(first: salts.first, second: salts.second)
-                } catch {
-                    completion(nil, error as NSError)
-                    return
-                }
             }
 
             if let preferImmediate = optionsDict["preferImmediatelyAvailableCredentials"] as? Bool {
                 options.preferImmediatelyAvailableCredentials = preferImmediate
             }
 
-            // Create manager and perform request
-            // Note: The manager is retained by the ASAuthorizationController and completion closures,
-            // so we don't need to store it in a static variable (which would cause race conditions)
+            // Create a fresh manager per request; PasskeyManager retains itself in `inFlight` until it finishes
             let manager = PasskeyManager()
-
-            if let window = NSApplication.shared.windows.first {
-                manager.setPresentationAnchor(window)
-            }
 
             manager.getCredential(
                 options: options,

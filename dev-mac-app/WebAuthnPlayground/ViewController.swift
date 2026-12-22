@@ -45,7 +45,8 @@ final class ViewController: NSViewController {
                 guard let self = self else { return }
 
                 switch credential {
-                case .platform(_, _, _, _, _, _, _, _, let prfFirst, _):
+                case .platform(_, _, _, _, _, _, _, _, let prfFirst, _),
+                     .securityKey(_, _, _, _, _, _, _, let prfFirst, _):
                     guard let prfKeyData = prfFirst.map({ $0 as Data }) else {
                         self.showResult("❌ PRF not supported or no key returned")
                         return
@@ -72,9 +73,6 @@ final class ViewController: NSViewController {
                     } catch {
                         self.showResult("❌ Encryption failed: \(error.localizedDescription)")
                     }
-
-                case .securityKey:
-                    self.showResult("❌ PRF not supported on security keys")
                 }
             },
             onError: { [weak self] error in
@@ -97,7 +95,8 @@ final class ViewController: NSViewController {
                 guard let self = self else { return }
 
                 switch credential {
-                case .platform(_, _, _, _, _, _, _, _, let prfFirst, _):
+                case .platform(_, _, _, _, _, _, _, _, let prfFirst, _),
+                     .securityKey(_, _, _, _, _, _, _, let prfFirst, _):
                     guard let prfKeyData = prfFirst.map({ $0 as Data }) else {
                         self.showResult("❌ PRF not supported or no key returned")
                         return
@@ -124,9 +123,6 @@ final class ViewController: NSViewController {
                     } catch {
                         self.showResult("❌ Decryption failed: \(error.localizedDescription)")
                     }
-
-                case .securityKey:
-                    self.showResult("❌ PRF not supported on security keys")
                 }
             },
             onError: { [weak self] error in

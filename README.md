@@ -212,6 +212,7 @@ Apps using the `com.apple.developer.associated-domains` entitlement require a **
 * [`managePasswords()`](#manage-passwords)
 * [Errors](#errors)
 * [PRF outputs](#prf-outputs)
+* [Changes in 2.0.1](#changes-in-201)
 * [Changes in 2.0.0](#changes-in-200)
 
 <a name="create-credential"></a>
@@ -399,7 +400,7 @@ Opens the macOS system password manager (_Settings → Passwords_).
 | `'notInteractive'` | The request needed a window and could show none |
 | `'failed'`, `'invalidResponse'`, `'notHandled'` | The system's other failures |
 | `'deviceNotConfiguredForPasskeyCreation'` | The Mac cannot make a passkey as it is set up (macOS 26.0+) |
-| `'invalidOptions'` | A required option is missing, or an option that takes Base64 has other text |
+| `'invalidOptions'` | A required option is missing, or an option cannot be read (bad Base64, an unknown value for `userVerification`, `attestation` or `residentKey`, or a malformed list, `prf` or `largeBlobOperation`) |
 | `'notSupported'` | The system is too old for the call (`signalUnknownCredential` before macOS 26.0) |
 | `'unknown'` | Anything else: look at `domain` and `nativeCode` |
 
@@ -447,6 +448,18 @@ The addon overwrites its own copy when it hands the bytes over. The copy that ma
 
 ---
 
+<a name="changes-in-201"></a>
+
+### Changes in 2.0.1
+
+- `excludeCredentials` or `allowCredentials` that is not an array of `{ id, transports? }` objects rejects with the code `'invalidOptions'`. In 2.0.0 one entry that is `undefined` or `null`, or an id given as a plain string, dropped the whole list with no error.
+- `authenticators` that is not an array of strings rejects with the same code. In 2.0.0 `['securityKey', undefined]` or `'securityKey'` offered platform passkeys too.
+- Malformed `prf` or `largeBlobOperation` options (such as `prf: true`, `prf: {}`, `prf: { checkForSupport: true }` on `getCredential`, or `largeBlobOperation: 'read'`) reject with `'invalidOptions'` instead of being ignored.
+- Unknown or non-string values for `userVerification`, `attestation`, or `residentKey` (such as `'Required'`) reject with `'invalidOptions'` instead of falling back to the default.
+- The system prompt now attaches to the active or frontmost visible window (`keyWindow` → `mainWindow` → frontmost visible window) instead of always `windows.first`, which could be a hidden or background window.
+
+To leave an entry out of a list, filter it: `[key, other].filter(Boolean)`.
+
 <a name="changes-in-200"></a>
 
 ### Changes in 2.0.0
@@ -458,7 +471,7 @@ These changes break code written for 1.0.0:
 - An option that takes Base64 and has other text rejects with the code `'invalidOptions'`: a credential id, a PRF salt, `largeBlobOperation.write`. Before, such an option was left out with no error: the request ran without PRF, and an excluded credential was not excluded. An empty `authenticators` list rejects with the same code.
 - `cancel()` cancels every request in flight, not only the one started last.
 
-Version 1.1.0 had the first two of these changes. It is deprecated: use 2.0.0.
+Version 1.1.0 had the first two of these changes. It is deprecated: use 2.x.
 
 New:
 
@@ -607,7 +620,7 @@ The playground includes buttons for all WebAuthn operations: registration, authe
 ### Publishing
 
 ```bash
-npm run build        # Builds and copies .node to native/
+npm run build        # Builds native/webauthn_mac_addon.node
 npm publish          # prepublishOnly runs build automatically
 ```
 

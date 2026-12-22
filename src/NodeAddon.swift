@@ -51,8 +51,7 @@ private func options(_ env: napi_env?, _ info: napi_callback_info?, _ name: Stri
     var argument: napi_value?
     napi_get_cb_info(env, info, &count, &argument, nil, nil)
     var type = napi_undefined
-    napi_typeof(env, argument, &type)
-    if count > 0, type == napi_object,
+    if count > 0, napi_typeof(env, argument, &type) == napi_ok, type == napi_object,
        let text = swiftString(env, callJSON(env, "stringify", argument)),
        let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary {
         return object
@@ -121,7 +120,6 @@ private func wipe(_ result: NSDictionary?) {
 /// One request: its promise, and what the system answered
 private final class Request {
     let deferred: napi_deferred
-    var settle: napi_threadsafe_function?
     var result: NSDictionary?
     var error: NSError?
 
@@ -138,7 +136,6 @@ private let settle: napi_threadsafe_function_call_js = { env, _, _, data in
     let request = Unmanaged<Request>.fromOpaque(data).takeRetainedValue()
     defer {
         wipe(request.result)
-        napi_release_threadsafe_function(request.settle, napi_tsfn_release)
     }
     // No environment: Node is shutting down, and the promise has nobody to answer.
     guard let env else { return }
@@ -147,7 +144,12 @@ private let settle: napi_threadsafe_function_call_js = { env, _, _, data in
     } else if let object = jsObject(env, request.result ?? [:]) {
         napi_resolve_deferred(env, request.deferred, object)
     } else {
-        let failure = NSError(domain: "WebAuthnMac", code: 2, userInfo: [
+        var thrown = false
+        if napi_is_exception_pending(env, &thrown) == napi_ok, thrown {
+            var ignored: napi_value?
+            napi_get_and_clear_last_exception(env, &ignored)
+        }
+        let failure = NSError(domain: "WebAuthnMac", code: 3, userInfo: [
             NSLocalizedDescriptionKey: "[electron-webauthn-mac] The result could not be handed to JavaScript",
             WebAuthnMac.errorNameKey: "unknown"
         ])
@@ -163,22 +165,27 @@ private func request(
     _ start: (NSDictionary, @escaping (NSDictionary?, NSError?) -> Void) -> Void
 ) -> napi_value? {
     guard let options = options(env, info, name) else { return nil }
-    var promise: napi_value?
-    var deferred: napi_deferred?
-    guard napi_create_promise(env, &deferred, &promise) == napi_ok, let deferred else { return nil }
-    let request = Request(deferred)
-    guard napi_create_threadsafe_function(env, nil, nil, jsString(env, name), 0, 1, nil, nil, nil, settle, &request.settle) == napi_ok else {
+    var settleFunction: napi_threadsafe_function?
+    guard napi_create_threadsafe_function(env, nil, nil, jsString(env, name), 0, 1, nil, nil, nil, settle, &settleFunction) == napi_ok else {
         napi_throw_error(env, nil, "[electron-webauthn-mac] \(name)(): The request could not be started")
         return nil
     }
-    let settleFunction = request.settle
+    var promise: napi_value?
+    var deferred: napi_deferred?
+    guard napi_create_promise(env, &deferred, &promise) == napi_ok, let deferred else {
+        napi_release_threadsafe_function(settleFunction, napi_tsfn_release)
+        return nil
+    }
+    let request = Request(deferred)
     start(options) { result, error in
         request.result = result
         request.error = error
         // Node refuses the call when its environment is closing: `settle` then never runs,
         // so the secret bytes are overwritten and the request is let go of here.
         let payload = Unmanaged.passRetained(request)
-        if napi_call_threadsafe_function(settleFunction, payload.toOpaque(), napi_tsfn_blocking) != napi_ok {
+        if napi_call_threadsafe_function(settleFunction, payload.toOpaque(), napi_tsfn_blocking) == napi_ok {
+            napi_release_threadsafe_function(settleFunction, napi_tsfn_release)
+        } else {
             wipe(request.result)
             payload.release()
         }

@@ -376,7 +376,9 @@ export type AssertionCredential =
  * - 'notInteractive': the request needed a window and could show none
  * - 'failed', 'invalidResponse', 'notHandled': the system's other failures
  * - 'deviceNotConfiguredForPasskeyCreation': the Mac cannot make a passkey as it is set up (macOS 26.0+)
- * - 'invalidOptions': a required option is missing, or an option that takes Base64 has other text
+ * - 'invalidOptions': a required option is missing, or an option cannot be read (bad Base64,
+ *   an unknown value for `userVerification`, `attestation` or `residentKey`, or a malformed
+ *   list, `prf` or `largeBlobOperation`)
  * - 'notSupported': the system is too old for the call
  * - 'unknown': anything else; see `domain` and `nativeCode`
  */
