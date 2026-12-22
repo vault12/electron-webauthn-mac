@@ -22,7 +22,10 @@ struct PasskeyRegistrationOptions {
                                                                 // ⚠️ Platform keys only - not supported on security keys
     var prf: PRFRegistrationRequest? = nil                      // Optional PRF extension request. Use `.checkForSupport` to only check for PRF
                                                                 // availability on the authenticator, or `.eval` to compute PRF values.
-                                                                // ⚠️ Platform keys only - not supported on security keys (macOS 15.0+)
+                                                                // Platform keys: macOS 15.0+. Security keys: macOS 26.4+
+    var residentKey: ResidentKeyRequirement? = nil              // Whether a security key should store the credential on itself
+                                                                // (default: the system's choice). ⚠️ Security keys only
+    var preferImmediatelyAvailableCredentials: Bool = true      // If true, the system is asked to prefer credentials that are available at once
 }
 
 /// Options for passkey assertion (WebAuthn PublicKeyCredentialRequestOptions)
@@ -34,7 +37,8 @@ struct PasskeyAssertionOptions {
     var largeBlobOperation: LargeBlobOperationRequest? = nil    // Optional largeBlob read/write operation (macOS 14.0+, iOS 17.0+)
                                                                 // ⚠️ Platform keys only - not supported on security keys
     var prf: PRFAssertionRequest? = nil                         // Optional PRF extension request. Use `.eval` to compute PRF values
-                                                                // using the credential. ⚠️ Platform keys only - not supported on security keys (macOS 15.0+, iOS 18.0+)
+                                                                // using the credential. Platform keys: macOS 15.0+, iOS 18.0+. Security keys: macOS 26.4+, iOS 26.4+
+    var preferImmediatelyAvailableCredentials: Bool = true      // If true, the system is asked to prefer credentials that are available at once
 }
 
 /// WebAuthn registration credential data returned after successful passkey creation
@@ -49,9 +53,9 @@ enum RegistrationCredential {
         clientDataJSON: String,         // Base64-encoded JSON with challenge, origin, and type (webauthn.create)
         attachment: String?,            // Authenticator attachment type: "platform" or "crossPlatform" (macOS 13.5+)
         largeBlobSupported: Bool?,      // Whether authenticator supports largeBlob extension - platform keys only (macOS 14.0+)
-        prfEnabled: Bool?,              // Whether PRF extension was used - platform keys only (macOS 15.0+, iOS 18.0+)
-        prfFirst: String?,              // Base64-encoded first PRF output - platform keys only (if available)
-        prfSecond: String?              // Base64-encoded second PRF output - platform keys only (if available)
+        prfEnabled: Bool?,              // Whether PRF extension was used (macOS 15.0+, iOS 18.0+)
+        prfFirst: NSMutableData?,         // First PRF output, 32 bytes (if available)
+        prfSecond: NSMutableData?         // Second PRF output, 32 bytes (if available)
     )
     case securityKey(
         credentialID: String,           // Base64-encoded credential ID - unique identifier for this credential
@@ -61,31 +65,41 @@ enum RegistrationCredential {
                                         //   • fmt: attestation format (e.g., "none", "packed", "fido-u2f")
                                         //   • attStmt: attestation statement (signature, certificates)
         clientDataJSON: String,         // Base64-encoded JSON with challenge, origin, and type (webauthn.create)
-        transports: [String]?           // Supported transports: usb, nfc, ble, internal, hybrid (macOS 14.5+)
+        transports: [String]?,          // Supported transports: usb, nfc, ble, internal, hybrid (macOS 14.5+)
+        prfEnabled: Bool?,              // Whether the security key supports the PRF extension (macOS 26.4+, iOS 26.4+)
+        prfFirst: NSMutableData?,         // First PRF output, 32 bytes (if available)
+        prfSecond: NSMutableData?         // Second PRF output, 32 bytes (if available)
     )
 }
 
 /// WebAuthn assertion credential data returned after successful authentication
 enum AssertionCredential {
     case platform(
-        userID: String,                 // Base64-encoded user handle (user identifier from registration)
+        userID: String?,                // Base64-encoded user handle (user identifier from registration).
+                                        // Absent when the authenticator returned none: a security key
+                                        // returns none for a credential it does not store on itself
         credentialID: String,           // Base64-encoded credential ID that was used for authentication
         authenticatorData: String,      // Base64-encoded authenticator data (rpIdHash, flags, signCount, extensions)
         clientDataJSON: String,         // Base64-encoded JSON with challenge, origin, and type (webauthn.get)
         signature: String,              // Base64-encoded signature over authenticatorData and clientDataJSON hash
         attachment: String?,            // Authenticator attachment type: "platform" or "crossPlatform" (macOS 13.5+)
         largeBlobResult: LargeBlobOperationResult?, // LargeBlob result - platform keys only (macOS 14.0+)
-        prfEnabled: Bool?,              // Whether PRF extension was used - platform keys only (macOS 15.0+, iOS 18.0+)
-        prfFirst: String?,              // Base64-encoded first PRF output - platform keys only (if available)
-        prfSecond: String?              // Base64-encoded second PRF output - platform keys only (if available)
+        prfEnabled: Bool?,              // Whether PRF extension was used (macOS 15.0+, iOS 18.0+)
+        prfFirst: NSMutableData?,         // First PRF output, 32 bytes (if available)
+        prfSecond: NSMutableData?         // Second PRF output, 32 bytes (if available)
     )
     case securityKey(
-        userID: String,                 // Base64-encoded user handle (user identifier from registration)
+        userID: String?,                // Base64-encoded user handle (user identifier from registration).
+                                        // Absent when the authenticator returned none: a security key
+                                        // returns none for a credential it does not store on itself
         credentialID: String,           // Base64-encoded credential ID that was used for authentication
         authenticatorData: String,      // Base64-encoded authenticator data (rpIdHash, flags, signCount, extensions)
         clientDataJSON: String,         // Base64-encoded JSON with challenge, origin, and type (webauthn.get)
         signature: String,              // Base64-encoded signature over authenticatorData and clientDataJSON hash
-        appID: Bool?                    // Whether legacy FIDO U2F appID extension was used (macOS 14.5+)
+        appID: Bool?,                   // Whether legacy FIDO U2F appID extension was used (macOS 14.5+)
+        prfEnabled: Bool?,              // Whether PRF extension was used (macOS 26.4+, iOS 26.4+)
+        prfFirst: NSMutableData?,         // First PRF output, 32 bytes (if available)
+        prfSecond: NSMutableData?         // Second PRF output, 32 bytes (if available)
     )
 }
 
@@ -107,7 +121,7 @@ enum LargeBlobOperationResult {
 /// Use `.checkForSupport` to query whether the authenticator supports PRF during registration,
 /// or `.eval(first:second:)` to request PRF outputs at registration time. These correspond to
 /// `extensions.prf === true` and `extensions.prf.eval = { first, second? }` on the web side.
-/// ⚠️ Platform keys only - not supported on security keys (macOS 15.0+, iOS 18.0+)
+/// Platform keys: macOS 15.0+, iOS 18.0+. Security keys: macOS 26.4+, iOS 26.4+
 enum PRFRegistrationRequest {
     case checkForSupport
     case eval(first: Data, second: Data?)
@@ -116,9 +130,24 @@ enum PRFRegistrationRequest {
 /// WebAuthn PRF extension request for assertion (get). Only `.eval` is allowed because
 /// checking support is not available for assertions. Corresponds to
 /// `extensions.prf.eval = { first, second? }` on the web side.
-/// ⚠️ Platform keys only - not supported on security keys (macOS 15.0+, iOS 18.0+)
+/// Platform keys: macOS 15.0+, iOS 18.0+. Security keys: macOS 26.4+, iOS 26.4+
 enum PRFAssertionRequest {
     case eval(first: Data, second: Data?)
+}
+
+/// WebAuthn resident key requirement: whether a security key stores the credential on itself
+enum ResidentKeyRequirement {
+    case discouraged    // The key should not store the credential, if possible
+    case preferred      // The key should store the credential, if possible
+    case required       // The key must store the credential
+
+    var asPreference: ASAuthorizationPublicKeyCredentialResidentKeyPreference {
+        switch self {
+        case .discouraged: return .discouraged
+        case .preferred: return .preferred
+        case .required: return .required
+        }
+    }
 }
 
 /// Authenticator type selection for WebAuthn operations
@@ -169,13 +198,6 @@ struct CredentialDescriptor {
         self.id = id
         self.transports = transports
     }
-
-    /// Convenience initializer from base64-encoded credential ID.
-    /// - Note: Returns empty Data if base64 decoding fails. Consider using init(id:transports:) with validated Data instead.
-    init(base64Id: String, transports: [String]? = nil) {
-        self.id = Data(base64Encoded: base64Id) ?? Data()
-        self.transports = transports
-    }
 }
 
 final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
@@ -185,10 +207,29 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
     private var onAssertionSuccess: ((AssertionCredential) -> Void)?
     private var onError: ((Error) -> Void)?
 
-    /// Self-retain to prevent deallocation while waiting for ASAuthorizationController callback.
-    /// ASAuthorizationController holds a weak reference to its delegate, so we need to keep
-    /// ourselves alive until the callback fires. Released in delegate callbacks.
-    private var selfRetain: PasskeyManager?
+    /// The controller of this manager's request, kept until the request ends
+    private var controller: ASAuthorizationController?
+
+    /// The managers whose requests are in flight, for `cancelRequestsInFlight()`.
+    /// Also keeps each manager alive while waiting for ASAuthorizationController's delegate callbacks
+    /// (ASAuthorizationController holds a weak reference to its delegate).
+    /// Read and changed on the main thread only.
+    private static var inFlight: [PasskeyManager] = []
+
+    /// Cancels every request in flight. The caller of each gets the error `canceled`.
+    static func cancelRequestsInFlight() {
+        let managers = inFlight
+        managers.forEach { $0.controller?.cancel() }
+    }
+
+    /// Ends the request: forgets its callbacks and its controller
+    private func finish() {
+        onRegistrationSuccess = nil
+        onAssertionSuccess = nil
+        onError = nil
+        controller = nil
+        PasskeyManager.inFlight.removeAll { $0 === self }
+    }
 
     /// Creates a new passkey (both platform keychain and external security key).
     ///
@@ -231,10 +272,13 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             platformRegistration.attestationPreference = options.attestation.asPreference
         }
 
-        // Configure excludeCredentials (prevent re-registration)
+        // Configure excludeCredentials (prevent re-registration). The system takes the list
+        // for a platform key from macOS 13.5 on; an older system makes the credential again.
         if let excludeCredentials = options.excludeCredentials, !excludeCredentials.isEmpty {
-            platformRegistration.excludedCredentials = excludeCredentials.map {
-                ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: $0.id)
+            if #available(macOS 13.5, iOS 17.4, *) {
+                platformRegistration.excludedCredentials = excludeCredentials.map {
+                    ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: $0.id)
+                }
             }
         }
 
@@ -283,6 +327,27 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             securityKeyRegistration.attestationPreference = options.attestation.asPreference
         }
 
+        // Configure whether the security key stores the credential on itself
+        if let residentKey = options.residentKey {
+            securityKeyRegistration.residentKeyPreference = residentKey.asPreference
+        }
+
+        // Configure PRF support for security key
+        if let prf = options.prf {
+            if #available(macOS 26.4, iOS 26.4, *) {
+                switch prf {
+                case .checkForSupport:
+                    securityKeyRegistration.prf = ASAuthorizationPublicKeyCredentialPRFRegistrationInput.checkForSupport
+                case .eval(let first, let second):
+                    let values = ASAuthorizationPublicKeyCredentialPRFAssertionInput.InputValues(
+                        saltInput1: first,
+                        saltInput2: second
+                    )
+                    securityKeyRegistration.prf = .inputValues(values)
+                }
+            }
+        }
+
         // Configure excludeCredentials for security key
         if let excludeCredentials = options.excludeCredentials, !excludeCredentials.isEmpty {
             securityKeyRegistration.excludedCredentials = excludeCredentials.map { desc in
@@ -327,13 +392,12 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             return
         }
 
-        // Retain self until callback fires (ASAuthorizationController.delegate is weak)
-        self.selfRetain = self
-
         let controller = ASAuthorizationController(authorizationRequests: requests)
         controller.delegate = self
         controller.presentationContextProvider = self
-        controller.performRequests(options: [.preferImmediatelyAvailableCredentials])
+        self.controller = controller
+        PasskeyManager.inFlight.append(self)
+        controller.performRequests(options: options.preferImmediatelyAvailableCredentials ? [.preferImmediatelyAvailableCredentials] : [])
     }
 
     /// Authenticates using an existing passkey (platform or security key).
@@ -387,12 +451,26 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             }
         }
 
-        // External security key assertion (largeBlob and PRF not supported on security keys at this time)
+        // External security key assertion (largeBlob is not supported on security keys)
         let securityKeyProvider = ASAuthorizationSecurityKeyPublicKeyCredentialProvider(relyingPartyIdentifier: options.rpId)
         let securityKeyAssertion = securityKeyProvider.createCredentialAssertionRequest(challenge: challenge)
 
         // Configure user verification for security key
         securityKeyAssertion.userVerificationPreference = options.userVerification.asPreference
+
+        // Configure PRF for security key assertion. Only evaluation is supported for assertions.
+        if let prf = options.prf {
+            if #available(macOS 26.4, iOS 26.4, *) {
+                switch prf {
+                case .eval(let first, let second):
+                    let values = ASAuthorizationPublicKeyCredentialPRFAssertionInput.InputValues(
+                        saltInput1: first,
+                        saltInput2: second
+                    )
+                    securityKeyAssertion.prf = .inputValues(values)
+                }
+            }
+        }
 
         // Configure allowCredentials for security key
         if let allowCredentials = options.allowCredentials, !allowCredentials.isEmpty {
@@ -438,13 +516,12 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             return
         }
 
-        // Retain self until callback fires (ASAuthorizationController.delegate is weak)
-        self.selfRetain = self
-
         let controller = ASAuthorizationController(authorizationRequests: requests)
         controller.delegate = self
         controller.presentationContextProvider = self
-        controller.performRequests(options: [.preferImmediatelyAvailableCredentials])
+        self.controller = controller
+        PasskeyManager.inFlight.append(self)
+        controller.performRequests(options: options.preferImmediatelyAvailableCredentials ? [.preferImmediatelyAvailableCredentials] : [])
     }
 
     /// Opens the Passwords app or System Settings → Passwords so the user can manage passkeys.
@@ -497,9 +574,10 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
         return Data(bytes)
     }
 
-    /// Encodes a `SymmetricKey` into a Base64 string. Useful for PRF outputs.
-    private func symmetricKeyToBase64(_ key: SymmetricKey) -> String {
-        return key.withUnsafeBytes { Data($0).base64EncodedString() }
+    /// Copies a `SymmetricKey` into bytes that their holder can overwrite once they are used.
+    /// A PRF output is a secret: it is never made into a string, which cannot be overwritten.
+    private func symmetricKeyBytes(_ key: SymmetricKey) -> NSMutableData {
+        return key.withUnsafeBytes { NSMutableData(bytes: $0.baseAddress, length: $0.count) }
     }
 
     // MARK: - ASAuthorizationControllerDelegate
@@ -510,8 +588,8 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             var attachment: String? = nil
             var largeBlobSupported: Bool? = nil
             var prfEnabled: Bool? = nil
-            var prfFirst: String? = nil
-            var prfSecond: String? = nil
+            var prfFirst: NSMutableData? = nil
+            var prfSecond: NSMutableData? = nil
             if #available(macOS 13.5, *) {
                 attachment = cred.attachment == .platform ? "platform" : "crossPlatform"
             }
@@ -522,10 +600,10 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
                 if let prfOutput = cred.prf {
                     prfEnabled = prfOutput.isSupported
                     if let firstKey = prfOutput.first {
-                        prfFirst = symmetricKeyToBase64(firstKey)
+                        prfFirst = symmetricKeyBytes(firstKey)
                     }
                     if let secondKey = prfOutput.second {
-                        prfSecond = symmetricKeyToBase64(secondKey)
+                        prfSecond = symmetricKeyBytes(secondKey)
                     }
                 }
             }
@@ -546,11 +624,28 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             if #available(macOS 14.5, *) {
                 transports = cred.transports.map { $0.rawValue }
             }
+            var prfEnabled: Bool? = nil
+            var prfFirst: NSMutableData? = nil
+            var prfSecond: NSMutableData? = nil
+            if #available(macOS 26.4, iOS 26.4, *) {
+                if let prfOutput = cred.prf {
+                    prfEnabled = prfOutput.isSupported
+                    if let firstKey = prfOutput.first {
+                        prfFirst = symmetricKeyBytes(firstKey)
+                    }
+                    if let secondKey = prfOutput.second {
+                        prfSecond = symmetricKeyBytes(secondKey)
+                    }
+                }
+            }
             let credential = RegistrationCredential.securityKey(
                 credentialID: cred.credentialID.base64EncodedString(),
                 attestationObject: cred.rawAttestationObject?.base64EncodedString() ?? "",
                 clientDataJSON: cred.rawClientDataJSON.base64EncodedString(),
-                transports: transports
+                transports: transports,
+                prfEnabled: prfEnabled,
+                prfFirst: prfFirst,
+                prfSecond: prfSecond
             )
             onRegistrationSuccess?(credential)
 
@@ -558,8 +653,8 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             var attachment: String? = nil
             var largeBlobResult: LargeBlobOperationResult? = nil
             var prfEnabled: Bool? = nil
-            var prfFirst: String? = nil
-            var prfSecond: String? = nil
+            var prfFirst: NSMutableData? = nil
+            var prfSecond: NSMutableData? = nil
             if #available(macOS 13.5, *) {
                 attachment = cred.attachment == .platform ? "platform" : "crossPlatform"
             }
@@ -580,16 +675,16 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             if #available(macOS 15.0, iOS 18.0, *) {
                 let prfOutput = cred.prf
                 if let firstKey = prfOutput?.first {
-                    prfFirst = symmetricKeyToBase64(firstKey)
+                    prfFirst = symmetricKeyBytes(firstKey)
                 }
                 if let secondKey = prfOutput?.second {
-                    prfSecond = symmetricKeyToBase64(secondKey)
+                    prfSecond = symmetricKeyBytes(secondKey)
                 }
                 prfEnabled = (prfFirst != nil || prfSecond != nil)
 
             }
             let credential = AssertionCredential.platform(
-                userID: cred.userID.base64EncodedString(),
+                userID: (cred.userID as Data?)?.base64EncodedString(),
                 credentialID: cred.credentialID.base64EncodedString(),
                 authenticatorData: cred.rawAuthenticatorData.base64EncodedString(),
                 clientDataJSON: cred.rawClientDataJSON.base64EncodedString(),
@@ -607,14 +702,29 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             if #available(macOS 14.5, *) {
                 appID = cred.appID
             }
-            // Note: securityKey does not support largeBlob or PRF in current SDK
+            // Note: securityKey does not support largeBlob in current SDK
+            var prfEnabled: Bool? = nil
+            var prfFirst: NSMutableData? = nil
+            var prfSecond: NSMutableData? = nil
+            if #available(macOS 26.4, iOS 26.4, *) {
+                if let prfOutput = cred.prf {
+                    prfFirst = symmetricKeyBytes(prfOutput.first)
+                    if let secondKey = prfOutput.second {
+                        prfSecond = symmetricKeyBytes(secondKey)
+                    }
+                    prfEnabled = true
+                }
+            }
             let credential = AssertionCredential.securityKey(
-                userID: cred.userID.base64EncodedString(),
+                userID: (cred.userID as Data?)?.base64EncodedString(),
                 credentialID: cred.credentialID.base64EncodedString(),
                 authenticatorData: cred.rawAuthenticatorData.base64EncodedString(),
                 clientDataJSON: cred.rawClientDataJSON.base64EncodedString(),
                 signature: cred.signature.base64EncodedString(),
-                appID: appID
+                appID: appID,
+                prfEnabled: prfEnabled,
+                prfFirst: prfFirst,
+                prfSecond: prfSecond
             )
             onAssertionSuccess?(credential)
 
@@ -627,18 +737,12 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             onError?(error)
         }
 
-        self.onRegistrationSuccess = nil
-        self.onAssertionSuccess = nil
-        self.onError = nil
-        self.selfRetain = nil  // Release self-retain
+        finish()
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
         onError?(error)
-        onRegistrationSuccess = nil
-        onAssertionSuccess = nil
-        onError = nil
-        selfRetain = nil  // Release self-retain
+        finish()
     }
 
     // MARK: - ASAuthorizationControllerPresentationContextProviding
@@ -647,6 +751,12 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
             return anchor
         }
         if let window = NSApplication.shared.keyWindow {
+            return window
+        }
+        if let window = NSApplication.shared.mainWindow {
+            return window
+        }
+        if let window = NSApplication.shared.orderedWindows.first(where: { $0.isVisible }) {
             return window
         }
         if let window = NSApplication.shared.windows.first {

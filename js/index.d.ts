@@ -27,10 +27,18 @@ export type UserVerificationRequirement = 'required' | 'preferred' | 'discourage
 export type AttestationPreference = 'none' | 'indirect' | 'direct' | 'enterprise';
 
 /**
+ * Resident key requirement: whether a security key stores the credential on itself
+ * - 'discouraged': The key should not store the credential, if possible
+ * - 'preferred': The key should store the credential, if possible
+ * - 'required': The key must store the credential
+ */
+export type ResidentKeyRequirement = 'discouraged' | 'preferred' | 'required';
+
+/**
  * Credential descriptor for excludeCredentials / allowCredentials
  */
 export interface CredentialDescriptor {
-  /** Base64-encoded credential ID */
+  /** Base64-encoded credential ID. Not base64url, which is what `credential.id` is in a browser. */
   id: string;
   /** Optional transports: 'usb', 'nfc', 'ble', 'internal', 'hybrid' */
   transports?: string[];
@@ -48,9 +56,7 @@ export interface CredentialDescriptor {
  *
  * These correspond to `extensions.prf === true` and `extensions.prf.eval = { first, second? }` on the web side.
  *
- * ⚠️ **Platform keys only** - not supported on security keys
- *
- * @remarks macOS 15.0+ / iOS 18.0+
+ * @remarks Platform keys: macOS 15.0+ / iOS 18.0+. Security keys: macOS 26.4+ / iOS 26.4+
  */
 export type PRFRegistrationRequest =
   | { checkForSupport: true }
@@ -62,9 +68,7 @@ export type PRFRegistrationRequest =
  * Only `eval` is allowed because checking support is not available for assertions.
  * Corresponds to `extensions.prf.eval = { first, second? }` on the web side.
  *
- * ⚠️ **Platform keys only** - not supported on security keys
- *
- * @remarks macOS 15.0+ / iOS 18.0+
+ * @remarks Platform keys: macOS 15.0+ / iOS 18.0+. Security keys: macOS 26.4+ / iOS 26.4+
  */
 export interface PRFAssertionRequest {
   eval: {
@@ -123,7 +127,11 @@ export interface CreateCredentialOptions {
   displayName: string;
   /** Which authenticator types to offer (default: both ['platform', 'securityKey']) */
   authenticators?: AuthenticatorType[];
-  /** Optional list of existing credentials to prevent re-registration */
+  /**
+   * Optional list of existing credentials to prevent re-registration.
+   * On macOS 13.0 to 13.4 the system takes no such list for a platform key, and the list is left out.
+   * @remarks Platform keys: macOS 13.5+
+   */
   excludeCredentials?: CredentialDescriptor[];
   /** User verification requirement (default: 'preferred') */
   userVerification?: UserVerificationRequirement;
@@ -138,10 +146,19 @@ export interface CreateCredentialOptions {
   /**
    * PRF extension request. Use `{ checkForSupport: true }` to check for PRF availability,
    * or `{ eval: { first, second? } }` to compute PRF values.
-   * ⚠️ Platform keys only - not supported on security keys
-   * @remarks macOS 15.0+
+   * @remarks Platform keys: macOS 15.0+. Security keys: macOS 26.4+
    */
   prf?: PRFRegistrationRequest;
+  /**
+   * Whether a security key should store the credential on itself (default: the system's choice).
+   * ⚠️ Security keys only
+   */
+  residentKey?: ResidentKeyRequirement;
+  /**
+   * Whether the system shows its window only if this Mac is set up to make
+   * one of the credentials asked for (default: true)
+   */
+  preferImmediatelyAvailableCredentials?: boolean;
 }
 
 /**
@@ -164,10 +181,26 @@ export interface GetCredentialOptions {
   largeBlobOperation?: LargeBlobOperationRequest;
   /**
    * PRF extension request. Use `{ eval: { first, second? } }` to compute PRF values.
-   * ⚠️ Platform keys only - not supported on security keys
-   * @remarks macOS 15.0+ / iOS 18.0+
+   * @remarks Platform keys: macOS 15.0+ / iOS 18.0+. Security keys: macOS 26.4+ / iOS 26.4+
    */
   prf?: PRFAssertionRequest;
+  /**
+   * Whether the window for a platform passkey is shown only when this Mac has one for `rpId`
+   * (default: true). With none, no window is shown and the request rejects at once with the
+   * code 'canceled'. Pass false to show the window then too: it offers a passkey on another
+   * device, such as a phone. A request for a security key shows its window with either value.
+   */
+  preferImmediatelyAvailableCredentials?: boolean;
+}
+
+/**
+ * Options for signalUnknownCredential
+ */
+export interface SignalUnknownCredentialOptions {
+  /** Relying party identifier (domain) */
+  rpId: string;
+  /** Base64-encoded ID of the credential the relying party no longer knows */
+  credentialId: string;
 }
 
 // ============================================================================
@@ -202,14 +235,14 @@ export interface PlatformRegistrationCredential {
    */
   largeBlobSupported?: boolean;
   /**
-   * Whether pseudo-random function extension is supported (platform keys only)
+   * Whether pseudo-random function extension is supported
    * @remarks macOS 15.0+ / iOS 18.0+
    */
   prfEnabled?: boolean;
-  /** Base64-encoded first PRF output (if available, platform keys only) */
-  prfFirst?: string;
-  /** Base64-encoded second PRF output (if available, platform keys only) */
-  prfSecond?: string;
+  /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfFirst?: Uint8Array<ArrayBuffer>;
+  /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfSecond?: Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -234,6 +267,15 @@ export interface SecurityKeyRegistrationCredential {
    * @remarks macOS 14.5+
    */
   transports?: string[];
+  /**
+   * Whether the security key supports the pseudo-random function extension
+   * @remarks macOS 26.4+ / iOS 26.4+
+   */
+  prfEnabled?: boolean;
+  /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfFirst?: Uint8Array<ArrayBuffer>;
+  /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfSecond?: Uint8Array<ArrayBuffer>;
 }
 
 /** Registration credential (union type) */
@@ -246,8 +288,12 @@ export type RegistrationCredential =
  */
 export interface PlatformAssertionCredential {
   type: 'platform';
-  /** Base64-encoded user handle (user identifier from registration) */
-  userID: string;
+  /**
+   * Base64-encoded user handle (user identifier from registration).
+   * Absent when the authenticator returned none: a security key returns none
+   * for a credential it does not store on itself.
+   */
+  userID?: string;
   /** Base64-encoded credential ID that was used for authentication */
   credentialID: string;
   /** Base64-encoded authenticator data (rpIdHash, flags, signCount, extensions) */
@@ -269,14 +315,13 @@ export interface PlatformAssertionCredential {
   largeBlobResult?: LargeBlobOperationResult;
   /**
    * Whether pseudo-random function extension was used.
-   * Only available for platform authenticators.
    * @remarks macOS 15.0+ / iOS 18.0+
    */
   prfEnabled?: boolean;
-  /** Base64-encoded first PRF output (if available, platform keys only) */
-  prfFirst?: string;
-  /** Base64-encoded second PRF output (if available, platform keys only) */
-  prfSecond?: string;
+  /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfFirst?: Uint8Array<ArrayBuffer>;
+  /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfSecond?: Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -284,8 +329,12 @@ export interface PlatformAssertionCredential {
  */
 export interface SecurityKeyAssertionCredential {
   type: 'securityKey';
-  /** Base64-encoded user handle (user identifier from registration) */
-  userID: string;
+  /**
+   * Base64-encoded user handle (user identifier from registration).
+   * Absent when the authenticator returned none: a security key returns none
+   * for a credential it does not store on itself.
+   */
+  userID?: string;
   /** Base64-encoded credential ID that was used for authentication */
   credentialID: string;
   /** Base64-encoded authenticator data (rpIdHash, flags, signCount, extensions) */
@@ -299,12 +348,62 @@ export interface SecurityKeyAssertionCredential {
    * @remarks macOS 14.5+
    */
   appID?: boolean;
+  /**
+   * Whether pseudo-random function extension was used
+   * @remarks macOS 26.4+ / iOS 26.4+
+   */
+  prfEnabled?: boolean;
+  /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfFirst?: Uint8Array<ArrayBuffer>;
+  /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
+  prfSecond?: Uint8Array<ArrayBuffer>;
 }
 
 /** Assertion credential (union type) */
 export type AssertionCredential =
   | PlatformAssertionCredential
   | SecurityKeyAssertionCredential;
+
+// ============================================================================
+// Errors
+// ============================================================================
+
+/**
+ * What a failed request is told by (`error.code`)
+ * - 'canceled': the user closed the system's window, or `cancel()` was called, or no passkey was
+ *   on this Mac for a request with `preferImmediatelyAvailableCredentials: true`
+ * - 'matchedExcludedCredential': the authenticator holds one of `excludeCredentials` (macOS 15.0+)
+ * - 'notInteractive': the request needed a window and could show none
+ * - 'failed', 'invalidResponse', 'notHandled': the system's other failures
+ * - 'deviceNotConfiguredForPasskeyCreation': the Mac cannot make a passkey as it is set up (macOS 26.0+)
+ * - 'invalidOptions': a required option is missing, or an option cannot be read (bad Base64,
+ *   an unknown value for `userVerification`, `attestation` or `residentKey`, or a malformed
+ *   list, `prf` or `largeBlobOperation`)
+ * - 'notSupported': the system is too old for the call
+ * - 'unknown': anything else; see `domain` and `nativeCode`
+ */
+export type WebAuthnMacErrorCode =
+  | 'canceled'
+  | 'matchedExcludedCredential'
+  | 'notInteractive'
+  | 'failed'
+  | 'invalidResponse'
+  | 'notHandled'
+  | 'deviceNotConfiguredForPasskeyCreation'
+  | 'invalidOptions'
+  | 'notSupported'
+  | 'unknown';
+
+/**
+ * The error that `createCredential`, `getCredential` and `signalUnknownCredential` reject with
+ */
+export interface WebAuthnMacError extends Error {
+  code: WebAuthnMacErrorCode;
+  /** The system's error domain, e.g. 'com.apple.AuthenticationServices.AuthorizationError' */
+  domain: string;
+  /** The system's error code in that domain, e.g. 1001 */
+  nativeCode: number;
+}
 
 // ============================================================================
 // Main Export
@@ -329,6 +428,21 @@ export interface WebAuthnMacAddon {
    * @returns Assertion credential data
    */
   getCredential(options: GetCredentialOptions): Promise<AssertionCredential>;
+
+  /**
+   * Tells the system's passkey providers that the relying party no longer knows a credential,
+   * so that the provider that keeps it may hide or remove it. Nothing is shown to the user.
+   * Like `PublicKeyCredential.signalUnknownCredential()` on the web.
+   * Rejects with the code 'notSupported' before macOS 26.0.
+   * @remarks macOS 26.0+ / iOS 26.0+
+   */
+  signalUnknownCredential(options: SignalUnknownCredentialOptions): Promise<void>;
+
+  /**
+   * Cancels every request in flight: the system's window closes,
+   * and the promise of each request rejects with the code 'canceled'.
+   */
+  cancel(): void;
 
   /**
    * Opens the Passwords app or System Settings → Passwords so the user can manage passkeys.

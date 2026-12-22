@@ -1,0 +1,5 @@
+// Node-API, the C interface of Node, as a module that Swift can import.
+module CNodeAPI {
+    header "shim.h"
+    export *
+}

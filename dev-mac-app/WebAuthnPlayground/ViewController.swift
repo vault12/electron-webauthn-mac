@@ -45,9 +45,9 @@ final class ViewController: NSViewController {
                 guard let self = self else { return }
 
                 switch credential {
-                case .platform(_, _, _, _, _, _, _, _, let prfFirst, _):
-                    guard let prfKeyBase64 = prfFirst,
-                          let prfKeyData = Data(base64Encoded: prfKeyBase64) else {
+                case .platform(_, _, _, _, _, _, _, _, let prfFirst, _),
+                     .securityKey(_, _, _, _, _, _, _, let prfFirst, _):
+                    guard let prfKeyData = prfFirst.map({ $0 as Data }) else {
                         self.showResult("❌ PRF not supported or no key returned")
                         return
                     }
@@ -57,7 +57,7 @@ final class ViewController: NSViewController {
                         DispatchQueue.main.async {
                             self.cipherTextField.stringValue = ciphertext
                         }
-                        let prfPreview = String(prfKeyBase64.prefix(16)) + "..."
+                        let prfPreview = String(prfKeyData.base64EncodedString().prefix(16)) + "..."
                         self.showResult("""
                         🔐 ENCRYPTION SUCCESS
 
@@ -73,9 +73,6 @@ final class ViewController: NSViewController {
                     } catch {
                         self.showResult("❌ Encryption failed: \(error.localizedDescription)")
                     }
-
-                case .securityKey:
-                    self.showResult("❌ PRF not supported on security keys")
                 }
             },
             onError: { [weak self] error in
@@ -98,9 +95,9 @@ final class ViewController: NSViewController {
                 guard let self = self else { return }
 
                 switch credential {
-                case .platform(_, _, _, _, _, _, _, _, let prfFirst, _):
-                    guard let prfKeyBase64 = prfFirst,
-                          let prfKeyData = Data(base64Encoded: prfKeyBase64) else {
+                case .platform(_, _, _, _, _, _, _, _, let prfFirst, _),
+                     .securityKey(_, _, _, _, _, _, _, let prfFirst, _):
+                    guard let prfKeyData = prfFirst.map({ $0 as Data }) else {
                         self.showResult("❌ PRF not supported or no key returned")
                         return
                     }
@@ -110,7 +107,7 @@ final class ViewController: NSViewController {
                         DispatchQueue.main.async {
                             self.clearTextField.stringValue = plaintext
                         }
-                        let prfPreview = String(prfKeyBase64.prefix(16)) + "..."
+                        let prfPreview = String(prfKeyData.base64EncodedString().prefix(16)) + "..."
                         self.showResult("""
                         🔓 DECRYPTION SUCCESS
 
@@ -126,9 +123,6 @@ final class ViewController: NSViewController {
                     } catch {
                         self.showResult("❌ Decryption failed: \(error.localizedDescription)")
                     }
-
-                case .securityKey:
-                    self.showResult("❌ PRF not supported on security keys")
                 }
             },
             onError: { [weak self] error in
@@ -147,7 +141,7 @@ final class ViewController: NSViewController {
                 switch credential {
                 case .platform(let userID, let credentialID, let authenticatorData, let clientDataJSON, let signature, let attachment, let largeBlobResult, _, _, _):
                     print("=== AUTHENTICATION SUCCESS (Platform) ===")
-                    print("User ID:", userID)
+                    print("User ID:", userID ?? "none")
                     print("Credential ID:", credentialID)
                     print("Authenticator Data:", authenticatorData)
                     print("Client Data JSON:", clientDataJSON)
@@ -178,7 +172,7 @@ final class ViewController: NSViewController {
                     let result = """
                     ✅ AUTHENTICATION SUCCESS (Platform)
 
-                    User ID: \(userID)
+                    User ID: \(userID ?? "none")
 
                     Credential ID: \(credentialID)
 
@@ -199,9 +193,9 @@ final class ViewController: NSViewController {
                     """
                     self.showResult(result)
 
-                case .securityKey(let userID, let credentialID, let authenticatorData, let clientDataJSON, let signature, let appID):
+                case .securityKey(let userID, let credentialID, let authenticatorData, let clientDataJSON, let signature, let appID, _, _, _):
                     print("=== AUTHENTICATION SUCCESS (Security Key) ===")
-                    print("User ID:", userID)
+                    print("User ID:", userID ?? "none")
                     print("Credential ID:", credentialID)
                     print("Authenticator Data:", authenticatorData)
                     print("Client Data JSON:", clientDataJSON)
@@ -216,7 +210,7 @@ final class ViewController: NSViewController {
                     let result = """
                     ✅ AUTHENTICATION SUCCESS (Security Key)
 
-                    User ID: \(userID)
+                    User ID: \(userID ?? "none")
 
                     Credential ID: \(credentialID)
 
@@ -308,7 +302,7 @@ final class ViewController: NSViewController {
                     """
                     self.showResult(result)
 
-                case .securityKey(let credentialID, let attestationObject, let clientDataJSON, let transports):
+                case .securityKey(let credentialID, let attestationObject, let clientDataJSON, let transports, _, _, _):
                     print("=== REGISTRATION SUCCESS (Security Key) ===")
                     print("Credential ID:", credentialID)
                     print("Attestation Object:", attestationObject)
