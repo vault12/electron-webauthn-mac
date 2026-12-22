@@ -53,7 +53,7 @@ enum RegistrationCredential {
         clientDataJSON: String,         // Base64-encoded JSON with challenge, origin, and type (webauthn.create)
         attachment: String?,            // Authenticator attachment type: "platform" or "crossPlatform" (macOS 13.5+)
         largeBlobSupported: Bool?,      // Whether authenticator supports largeBlob extension - platform keys only (macOS 14.0+)
-        prfEnabled: Bool?,              // Whether PRF extension was used - platform keys only (macOS 15.0+, iOS 18.0+)
+        prfEnabled: Bool?,              // Whether PRF extension was used (macOS 15.0+, iOS 18.0+)
         prfFirst: NSMutableData?,         // First PRF output, 32 bytes (if available)
         prfSecond: NSMutableData?         // Second PRF output, 32 bytes (if available)
     )
@@ -84,7 +84,7 @@ enum AssertionCredential {
         signature: String,              // Base64-encoded signature over authenticatorData and clientDataJSON hash
         attachment: String?,            // Authenticator attachment type: "platform" or "crossPlatform" (macOS 13.5+)
         largeBlobResult: LargeBlobOperationResult?, // LargeBlob result - platform keys only (macOS 14.0+)
-        prfEnabled: Bool?,              // Whether PRF extension was used - platform keys only (macOS 15.0+, iOS 18.0+)
+        prfEnabled: Bool?,              // Whether PRF extension was used (macOS 15.0+, iOS 18.0+)
         prfFirst: NSMutableData?,         // First PRF output, 32 bytes (if available)
         prfSecond: NSMutableData?         // Second PRF output, 32 bytes (if available)
     )
@@ -198,13 +198,6 @@ struct CredentialDescriptor {
         self.id = id
         self.transports = transports
     }
-
-    /// Convenience initializer from base64-encoded credential ID.
-    /// - Note: Returns empty Data if base64 decoding fails. Consider using init(id:transports:) with validated Data instead.
-    init(base64Id: String, transports: [String]? = nil) {
-        self.id = Data(base64Encoded: base64Id) ?? Data()
-        self.transports = transports
-    }
 }
 
 final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
@@ -222,12 +215,13 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
     /// The controller of this manager's request, kept until the request ends
     private var controller: ASAuthorizationController?
 
-    /// The manager whose request is in flight, for `cancelActiveRequest()`
-    private static weak var active: PasskeyManager?
+    /// The managers whose requests are in flight, for `cancelRequestsInFlight()`.
+    /// Read and changed on the main thread only.
+    private static var inFlight: [PasskeyManager] = []
 
-    /// Cancels the request in flight, if there is one. Its caller gets the error `canceled`.
-    static func cancelActiveRequest() {
-        active?.controller?.cancel()
+    /// Cancels every request in flight. The caller of each gets the error `canceled`.
+    static func cancelRequestsInFlight() {
+        inFlight.forEach { $0.controller?.cancel() }
     }
 
     /// Ends the request: forgets its callbacks and its controller
@@ -236,9 +230,7 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
         onAssertionSuccess = nil
         onError = nil
         controller = nil
-        if PasskeyManager.active === self {
-            PasskeyManager.active = nil
-        }
+        PasskeyManager.inFlight.removeAll { $0 === self }
         selfRetain = nil  // Release self-retain
     }
 
@@ -410,7 +402,7 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
         controller.delegate = self
         controller.presentationContextProvider = self
         self.controller = controller
-        PasskeyManager.active = self
+        PasskeyManager.inFlight.append(self)
         controller.performRequests(options: options.preferImmediatelyAvailableCredentials ? [.preferImmediatelyAvailableCredentials] : [])
     }
 
@@ -537,7 +529,7 @@ final class PasskeyManager: NSObject, ASAuthorizationControllerDelegate, ASAutho
         controller.delegate = self
         controller.presentationContextProvider = self
         self.controller = controller
-        PasskeyManager.active = self
+        PasskeyManager.inFlight.append(self)
         controller.performRequests(options: options.preferImmediatelyAvailableCredentials ? [.preferImmediatelyAvailableCredentials] : [])
     }
 

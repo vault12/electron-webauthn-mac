@@ -10,12 +10,48 @@ enum WebAuthnMac {
     /// The key of an error's name in its `userInfo`. JavaScript gets it as `error.code`.
     static let errorNameKey = "WebAuthnMacErrorName"
 
-    /// An error of the options given: a required one is missing
+    /// An error of the options given: a required one is missing, or one cannot be read
     private static func makeError(_ method: String, _ message: String) -> NSError {
         return NSError(domain: "WebAuthnMac", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "[WebAuthnMac.swift] \(method): \(message)",
             errorNameKey: "invalidOptions"
         ])
+    }
+
+    /// The bytes of an option given in Base64, or nil when the value is no Base64 string
+    private static func base64Bytes(_ value: Any?) -> Data? {
+        return (value as? String).flatMap { Data(base64Encoded: $0) }
+    }
+
+    /// Whether an option was given a value. JSON carries `null` as a value of its own.
+    private static func isGiven(_ value: Any?) -> Bool {
+        return value != nil && !(value is NSNull)
+    }
+
+    /// The credentials that an option lists. Throws when an id is missing or is not Base64.
+    /// Such an id would otherwise be an empty one, which matches no credential: an excluded
+    /// credential would be registered again.
+    private static func descriptors(_ method: String, _ name: String, _ value: Any?) throws -> [CredentialDescriptor]? {
+        guard let list = value as? [[String: Any]] else { return nil }
+        return try list.map { item in
+            guard let id = base64Bytes(item["id"]), !id.isEmpty else {
+                throw makeError(method, "\(name): every id must be a Base64 string")
+            }
+            return CredentialDescriptor(id: id, transports: item["transports"] as? [String])
+        }
+    }
+
+    /// The salts of `prf.eval`. Throws when one is not Base64. The request would otherwise go
+    /// on without PRF, and a registration would make a credential that gives no output.
+    private static func prfSalts(_ method: String, _ eval: [String: Any]) throws -> (first: Data, second: Data?) {
+        guard let first = base64Bytes(eval["first"]) else {
+            throw makeError(method, "prf.eval.first must be a Base64 string")
+        }
+        guard isGiven(eval["second"]) else { return (first, nil) }
+        guard let second = base64Bytes(eval["second"]) else {
+            throw makeError(method, "prf.eval.second must be a Base64 string")
+        }
+        return (first, second)
     }
 
     /// An error of the system the addon runs on: it is too old for the call
@@ -92,12 +128,16 @@ enum WebAuthnMac {
                 }
             }
 
-            if let excludeCredentialsArray = optionsDict["excludeCredentials"] as? [[String: Any]] {
-                options.excludeCredentials = excludeCredentialsArray.map { dict in
-                    let id = dict["id"] as? String ?? ""
-                    let transports = dict["transports"] as? [String]
-                    return CredentialDescriptor(base64Id: id, transports: transports)
-                }
+            guard !options.authenticators.isEmpty else {
+                completion(nil, makeError("createCredential()", "authenticators must name \"platform\" or \"securityKey\""))
+                return
+            }
+
+            do {
+                options.excludeCredentials = try descriptors("createCredential()", "excludeCredentials", optionsDict["excludeCredentials"])
+            } catch {
+                completion(nil, error as NSError)
+                return
             }
 
             if let userVerification = optionsDict["userVerification"] as? String {
@@ -139,11 +179,14 @@ enum WebAuthnMac {
             if let prfDict = optionsDict["prf"] as? [String: Any] {
                 if prfDict["checkForSupport"] as? Bool == true {
                     options.prf = .checkForSupport
-                } else if let evalDict = prfDict["eval"] as? [String: Any],
-                          let firstBase64 = evalDict["first"] as? String,
-                          let firstData = Data(base64Encoded: firstBase64) {
-                    let secondData = (evalDict["second"] as? String).flatMap { Data(base64Encoded: $0) }
-                    options.prf = .eval(first: firstData, second: secondData)
+                } else if let evalDict = prfDict["eval"] as? [String: Any] {
+                    do {
+                        let salts = try prfSalts("createCredential()", evalDict)
+                        options.prf = .eval(first: salts.first, second: salts.second)
+                    } catch {
+                        completion(nil, error as NSError)
+                        return
+                    }
                 }
             }
 
@@ -193,12 +236,16 @@ enum WebAuthnMac {
                 }
             }
 
-            if let allowCredentialsArray = optionsDict["allowCredentials"] as? [[String: Any]] {
-                options.allowCredentials = allowCredentialsArray.map { dict in
-                    let id = dict["id"] as? String ?? ""
-                    let transports = dict["transports"] as? [String]
-                    return CredentialDescriptor(base64Id: id, transports: transports)
-                }
+            guard !options.authenticators.isEmpty else {
+                completion(nil, makeError("getCredential()", "authenticators must name \"platform\" or \"securityKey\""))
+                return
+            }
+
+            do {
+                options.allowCredentials = try descriptors("getCredential()", "allowCredentials", optionsDict["allowCredentials"])
+            } catch {
+                completion(nil, error as NSError)
+                return
             }
 
             if let userVerification = optionsDict["userVerification"] as? String {
@@ -213,18 +260,25 @@ enum WebAuthnMac {
             if let largeBlobDict = optionsDict["largeBlobOperation"] as? [String: Any] {
                 if largeBlobDict["read"] as? Bool == true {
                     options.largeBlobOperation = .read
-                } else if let writeBase64 = largeBlobDict["write"] as? String,
-                          let writeData = Data(base64Encoded: writeBase64) {
+                } else if isGiven(largeBlobDict["write"]) {
+                    // Data that cannot be read would otherwise leave the blob as it was, with no error.
+                    guard let writeData = base64Bytes(largeBlobDict["write"]) else {
+                        completion(nil, makeError("getCredential()", "largeBlobOperation.write must be a Base64 string"))
+                        return
+                    }
                     options.largeBlobOperation = .write(writeData)
                 }
             }
 
             if let prfDict = optionsDict["prf"] as? [String: Any],
-               let evalDict = prfDict["eval"] as? [String: Any],
-               let firstBase64 = evalDict["first"] as? String,
-               let firstData = Data(base64Encoded: firstBase64) {
-                let secondData = (evalDict["second"] as? String).flatMap { Data(base64Encoded: $0) }
-                options.prf = .eval(first: firstData, second: secondData)
+               let evalDict = prfDict["eval"] as? [String: Any] {
+                do {
+                    let salts = try prfSalts("getCredential()", evalDict)
+                    options.prf = .eval(first: salts.first, second: salts.second)
+                } catch {
+                    completion(nil, error as NSError)
+                    return
+                }
             }
 
             if let preferImmediate = optionsDict["preferImmediatelyAvailableCredentials"] as? Bool {
@@ -255,10 +309,10 @@ enum WebAuthnMac {
 
     // MARK: - Cancel
 
-    /// Cancels the request in flight, if there is one. Its completion gets the error `canceled`.
+    /// Cancels every request in flight. The completion of each gets the error `canceled`.
     static func cancel() {
         DispatchQueue.main.async {
-            PasskeyManager.cancelActiveRequest()
+            PasskeyManager.cancelRequestsInFlight()
         }
     }
 

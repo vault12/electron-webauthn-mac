@@ -43,7 +43,7 @@ This addon serves as a native implementation and polyfill for macOS, providing d
 ## Features
 
 - **Platform & security key authenticators**: Support for Touch ID, iCloud Keychain, cross-device QR pairing, and external FIDO2 keys
-- **PRF extension**: Derive symmetric keys from passkeys for client-side encryption (platform authenticators only)
+- **PRF extension**: Derive symmetric keys from passkeys for client-side encryption (platform authenticators, and security keys from macOS 26.4)
 - **LargeBlob extension**: Store and retrieve arbitrary data on the authenticator (platform authenticators only)
 - **System integration**: Open macOS password manager directly from your Electron app
 - **TypeScript support**: Full type definitions included
@@ -55,6 +55,8 @@ This addon serves as a native implementation and polyfill for macOS, providing d
 ```bash
 npm install electron-webauthn-mac
 ```
+
+**Apple silicon only.** The package has no binary for an Intel Mac. `ARCH=x86_64 npm run build` builds one from the sources, see [Building the Addon](#building-the-addon).
 
 ### 2. Use the API
 
@@ -210,7 +212,7 @@ Apps using the `com.apple.developer.associated-domains` entitlement require a **
 * [`managePasswords()`](#manage-passwords)
 * [Errors](#errors)
 * [PRF outputs](#prf-outputs)
-* [Changes in 1.1.0](#changes-in-110)
+* [Changes in 2.0.0](#changes-in-200)
 
 <a name="create-credential"></a>
 
@@ -226,13 +228,13 @@ Creates a new passkey credential using Touch ID, iCloud Keychain, or an external
 | `name` | string | ✅ | User's name (used for both platform and security key authentication) |
 | `displayName` | string | ✅ | User's display name (used for security key only) |
 | `authenticators` | string[] | | Which authenticator types to offer: `['platform', 'securityKey']` (default: both) |
-| `excludeCredentials` | object[] | | Existing credentials to prevent re-registration |
+| `excludeCredentials` | object[] | | Existing credentials to prevent re-registration (platform keys: macOS 13.5+; on macOS 13.0 to 13.4 the system takes no such list for a platform key, and the addon leaves it out) |
 | `userVerification` | string | | `'required'`, `'preferred'` (default), or `'discouraged'` |
 | `attestation` | string | | `'none'` (default), `'indirect'`, `'direct'`, or `'enterprise'` |
 | `largeBlobRequired` | boolean | | Require largeBlob support (macOS 14.0+, platform keys only) |
 | `prf` | object | | PRF extension request: `{ checkForSupport: true }` or `{ eval: { first: "base64", second?: "base64" } }` (platform keys: macOS 15.0+, security keys: macOS 26.4+) |
 | `residentKey` | string | | Whether a security key stores the credential on itself: `'discouraged'`, `'preferred'` or `'required'` (default: the system's choice; security keys only) |
-| `preferImmediatelyAvailableCredentials` | boolean | | Ask the system to prefer credentials that are available at once (default: `true`) |
+| `preferImmediatelyAvailableCredentials` | boolean | | Ask the system to show its window only if this Mac is set up to make one of the credentials asked for (default: `true`) |
 
 **Returns:** `Promise<RegistrationCredential>`
 
@@ -284,7 +286,7 @@ Authenticates a user using an existing passkey.
 | `userVerification` | string | | `'required'`, `'preferred'` (default), or `'discouraged'` |
 | `largeBlobOperation` | object | | `{ read: true }` or `{ write: "base64data" }` (macOS 14.0+, platform keys only) |
 | `prf` | object | | `{ eval: { first: "base64", second?: "base64" } }` (platform keys: macOS 15.0+, security keys: macOS 26.4+) |
-| `preferImmediatelyAvailableCredentials` | boolean | | Ask the system to prefer credentials that are available at once (default: `true`) |
+| `preferImmediatelyAvailableCredentials` | boolean | | Show the window for a platform passkey only when this Mac has one for `rpId` (default: `true`), see below |
 
 **Returns:** `Promise<AssertionCredential>`
 
@@ -292,7 +294,7 @@ Authenticates a user using an existing passkey.
 ```javascript
 {
   type: "platform",
-  userID: string,                 // Base64-encoded user handle
+  userID?: string,                // Base64-encoded user handle
   credentialID: string,           // Base64-encoded credential ID
   authenticatorData: string,      // Base64-encoded authenticator data
   clientDataJSON: string,         // Base64-encoded client data
@@ -320,6 +322,8 @@ Authenticates a user using an existing passkey.
   prfSecond?: Uint8Array          // Second PRF output, 32 bytes
 }
 ```
+
+With `preferImmediatelyAvailableCredentials: true`, a request for a platform passkey shows no window when this Mac has no passkey for `rpId`. It rejects at once with the code `'canceled'`, the same code as when the user closes the window. Pass `false` to show the window in that case too: it then offers a passkey on another device, such as a phone. A request for a security key shows its window with either value, whether a key is plugged in or not. This is what macOS 26.6 did.
 
 `userID` is absent when the authenticator returns no user handle. A security key returns none for a credential it does not store on itself (one made with `residentKey: 'discouraged'`).
 
@@ -356,7 +360,7 @@ try {
 
 ### `cancel()`
 
-Cancels the request in flight, if there is one. The system's window closes, and the promise of that request rejects with the code `'canceled'`.
+Cancels every request in flight. The system's window closes, and the promise of each request rejects with the code `'canceled'`.
 
 **Parameters:** None
 
@@ -390,12 +394,12 @@ Opens the macOS system password manager (_Settings → Passwords_).
 
 | `code` | Meaning |
 |--------|---------|
-| `'canceled'` | The user closed the system's window, or `cancel()` was called |
+| `'canceled'` | The user closed the system's window, or `cancel()` was called, or no passkey was on this Mac for a request with `preferImmediatelyAvailableCredentials: true` |
 | `'matchedExcludedCredential'` | The authenticator already holds one of `excludeCredentials` (macOS 15.0+) |
 | `'notInteractive'` | The request needed a window and could show none |
 | `'failed'`, `'invalidResponse'`, `'notHandled'` | The system's other failures |
 | `'deviceNotConfiguredForPasskeyCreation'` | The Mac cannot make a passkey as it is set up (macOS 26.0+) |
-| `'invalidOptions'` | A required option is missing |
+| `'invalidOptions'` | A required option is missing, or an option that takes Base64 has other text |
 | `'notSupported'` | The system is too old for the call (`signalUnknownCredential` before macOS 26.0) |
 | `'unknown'` | Anything else: look at `domain` and `nativeCode` |
 
@@ -406,6 +410,20 @@ try {
   if (error.code === 'canceled') return;
   throw error;
 }
+```
+
+Every option that takes bytes takes them as Base64: a credential id, a PRF salt, `largeBlobOperation.write`. base64url is not Base64, and it is what `credential.id` is in a browser: convert it first.
+
+**In a renderer the `code` is lost.** Electron keeps only the `message` of an error that crosses `ipcMain.handle` or `contextBridge`, so `error.code === 'canceled'` never matches there. Return the error as data instead:
+
+```javascript
+ipcMain.handle('webauthn:getCredential', async (_event, options) => {
+  try {
+    return { credential: await webauthn.getCredential(options) };
+  } catch ({ code, message }) {
+    return { error: { code, message } };
+  }
+});
 ```
 
 ---
@@ -429,14 +447,18 @@ The addon overwrites its own copy when it hands the bytes over. The copy that ma
 
 ---
 
-<a name="changes-in-110"></a>
+<a name="changes-in-200"></a>
 
-### Changes in 1.1.0
+### Changes in 2.0.0
 
-Two changes break code written for 1.0.0:
+These changes break code written for 1.0.0:
 
-- `prfFirst` and `prfSecond` are `Uint8Array`s, no longer Base64 strings. See [PRF outputs](#prf-outputs).
+- `prfFirst` and `prfSecond` are `Uint8Array`s, no longer Base64 strings. See [PRF outputs](#prf-outputs). Their type is `Uint8Array<ArrayBuffer>`, which needs TypeScript 5.7 or later.
 - `userID` of an assertion can be absent. In 1.0.0 the addon crashed in that case: at an assertion with a credential that a security key does not store on itself.
+- An option that takes Base64 and has other text rejects with the code `'invalidOptions'`: a credential id, a PRF salt, `largeBlobOperation.write`. Before, such an option was left out with no error: the request ran without PRF, and an excluded credential was not excluded. An empty `authenticators` list rejects with the same code.
+- `cancel()` cancels every request in flight, not only the one started last.
+
+Version 1.1.0 had the first two of these changes. It is deprecated: use 2.0.0.
 
 New:
 
@@ -529,7 +551,7 @@ LargeBlob is only supported for platform authenticators (Touch ID / iCloud Keych
 
 ### Prerequisites
 
-- macOS 13.0+ (Ventura or later) to run the addon
+- macOS 13.0+ (Ventura or later) to run the addon. The build is for the architecture of the Mac that builds it, and the npm package is built on Apple silicon
 - Xcode 26.4+ to build it: the code uses Swift 6.3 (`@c`) and the macOS 26.4 SDK (PRF for security keys)
 - Node.js 18+ with npm
 - Apple Developer account (for code signing)

@@ -38,7 +38,7 @@ export type ResidentKeyRequirement = 'discouraged' | 'preferred' | 'required';
  * Credential descriptor for excludeCredentials / allowCredentials
  */
 export interface CredentialDescriptor {
-  /** Base64-encoded credential ID */
+  /** Base64-encoded credential ID. Not base64url, which is what `credential.id` is in a browser. */
   id: string;
   /** Optional transports: 'usb', 'nfc', 'ble', 'internal', 'hybrid' */
   transports?: string[];
@@ -127,7 +127,11 @@ export interface CreateCredentialOptions {
   displayName: string;
   /** Which authenticator types to offer (default: both ['platform', 'securityKey']) */
   authenticators?: AuthenticatorType[];
-  /** Optional list of existing credentials to prevent re-registration */
+  /**
+   * Optional list of existing credentials to prevent re-registration.
+   * On macOS 13.0 to 13.4 the system takes no such list for a platform key, and the list is left out.
+   * @remarks Platform keys: macOS 13.5+
+   */
   excludeCredentials?: CredentialDescriptor[];
   /** User verification requirement (default: 'preferred') */
   userVerification?: UserVerificationRequirement;
@@ -150,7 +154,10 @@ export interface CreateCredentialOptions {
    * ⚠️ Security keys only
    */
   residentKey?: ResidentKeyRequirement;
-  /** Whether the system is asked to prefer credentials that are available at once (default: true) */
+  /**
+   * Whether the system shows its window only if this Mac is set up to make
+   * one of the credentials asked for (default: true)
+   */
   preferImmediatelyAvailableCredentials?: boolean;
 }
 
@@ -177,7 +184,12 @@ export interface GetCredentialOptions {
    * @remarks Platform keys: macOS 15.0+ / iOS 18.0+. Security keys: macOS 26.4+ / iOS 26.4+
    */
   prf?: PRFAssertionRequest;
-  /** Whether the system is asked to prefer credentials that are available at once (default: true) */
+  /**
+   * Whether the window for a platform passkey is shown only when this Mac has one for `rpId`
+   * (default: true). With none, no window is shown and the request rejects at once with the
+   * code 'canceled'. Pass false to show the window then too: it offers a passkey on another
+   * device, such as a phone. A request for a security key shows its window with either value.
+   */
   preferImmediatelyAvailableCredentials?: boolean;
 }
 
@@ -223,14 +235,14 @@ export interface PlatformRegistrationCredential {
    */
   largeBlobSupported?: boolean;
   /**
-   * Whether pseudo-random function extension is supported (platform keys only)
+   * Whether pseudo-random function extension is supported
    * @remarks macOS 15.0+ / iOS 18.0+
    */
   prfEnabled?: boolean;
   /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
-  prfFirst?: Uint8Array;
+  prfFirst?: Uint8Array<ArrayBuffer>;
   /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
-  prfSecond?: Uint8Array;
+  prfSecond?: Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -261,9 +273,9 @@ export interface SecurityKeyRegistrationCredential {
    */
   prfEnabled?: boolean;
   /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
-  prfFirst?: Uint8Array;
+  prfFirst?: Uint8Array<ArrayBuffer>;
   /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
-  prfSecond?: Uint8Array;
+  prfSecond?: Uint8Array<ArrayBuffer>;
 }
 
 /** Registration credential (union type) */
@@ -303,14 +315,13 @@ export interface PlatformAssertionCredential {
   largeBlobResult?: LargeBlobOperationResult;
   /**
    * Whether pseudo-random function extension was used.
-   * Only available for platform authenticators.
    * @remarks macOS 15.0+ / iOS 18.0+
    */
   prfEnabled?: boolean;
   /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
-  prfFirst?: Uint8Array;
+  prfFirst?: Uint8Array<ArrayBuffer>;
   /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
-  prfSecond?: Uint8Array;
+  prfSecond?: Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -343,9 +354,9 @@ export interface SecurityKeyAssertionCredential {
    */
   prfEnabled?: boolean;
   /** First PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
-  prfFirst?: Uint8Array;
+  prfFirst?: Uint8Array<ArrayBuffer>;
   /** Second PRF output, 32 bytes (if available). A secret: overwrite it once it is used. */
-  prfSecond?: Uint8Array;
+  prfSecond?: Uint8Array<ArrayBuffer>;
 }
 
 /** Assertion credential (union type) */
@@ -359,12 +370,13 @@ export type AssertionCredential =
 
 /**
  * What a failed request is told by (`error.code`)
- * - 'canceled': the user closed the system's window, or `cancel()` was called
+ * - 'canceled': the user closed the system's window, or `cancel()` was called, or no passkey was
+ *   on this Mac for a request with `preferImmediatelyAvailableCredentials: true`
  * - 'matchedExcludedCredential': the authenticator holds one of `excludeCredentials` (macOS 15.0+)
  * - 'notInteractive': the request needed a window and could show none
  * - 'failed', 'invalidResponse', 'notHandled': the system's other failures
  * - 'deviceNotConfiguredForPasskeyCreation': the Mac cannot make a passkey as it is set up (macOS 26.0+)
- * - 'invalidOptions': a required option is missing
+ * - 'invalidOptions': a required option is missing, or an option that takes Base64 has other text
  * - 'notSupported': the system is too old for the call
  * - 'unknown': anything else; see `domain` and `nativeCode`
  */
@@ -381,7 +393,7 @@ export type WebAuthnMacErrorCode =
   | 'unknown';
 
 /**
- * The error that `createCredential` and `getCredential` reject with
+ * The error that `createCredential`, `getCredential` and `signalUnknownCredential` reject with
  */
 export interface WebAuthnMacError extends Error {
   code: WebAuthnMacErrorCode;
@@ -425,8 +437,8 @@ export interface WebAuthnMacAddon {
   signalUnknownCredential(options: SignalUnknownCredentialOptions): Promise<void>;
 
   /**
-   * Cancels the request in flight, if there is one: the system's window closes,
-   * and the request's promise rejects with the code 'canceled'.
+   * Cancels every request in flight: the system's window closes,
+   * and the promise of each request rejects with the code 'canceled'.
    */
   cancel(): void;
 

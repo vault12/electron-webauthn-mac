@@ -175,7 +175,13 @@ private func request(
     start(options) { result, error in
         request.result = result
         request.error = error
-        napi_call_threadsafe_function(settleFunction, Unmanaged.passRetained(request).toOpaque(), napi_tsfn_blocking)
+        // Node refuses the call when its environment is closing: `settle` then never runs,
+        // so the secret bytes are overwritten and the request is let go of here.
+        let payload = Unmanaged.passRetained(request)
+        if napi_call_threadsafe_function(settleFunction, payload.toOpaque(), napi_tsfn_blocking) != napi_ok {
+            wipe(request.result)
+            payload.release()
+        }
     }
     return promise
 }
